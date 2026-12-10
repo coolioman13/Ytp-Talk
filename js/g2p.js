@@ -84,7 +84,40 @@
     "engineer": "EH2 N JH AH0 N IH1 R",
     "medic": "M EH1 D IH0 K",
     "sniper": "S N AY1 P ER0",
-    "spy": "S P AY1"
+    "spy": "S P AY1",
+    "robotnik": "R OW0 B AA1 T N IH0 K",
+    "eggman": "EH1 G M AE2 N",
+    "mobius": "M OW1 B IY0 AH0 S",
+    "pingas": "P IH1 NG G AH0 S",
+    "breezie": "B R IY1 Z IY0",
+    "nincombot": "N IH1 NG K AH0 M B AA2 T",
+    "koridai": "K AO1 R AH0 D AY2",
+    "gamelon": "G AE1 M AH0 L AA2 N",
+    "hyrule": "HH AY1 R UW2 L",
+    "ganon": "G AE1 N AH0 N",
+    "gwonam": "G W AA1 N AH0 M",
+    "harkinian": "HH AA0 R K IH1 N IY0 AH0 N",
+    "onkled": "AA1 NG K AH0 L D",
+    "squadalah": "S K W AA0 D AH0 L AA1",
+    "triforce": "T R AY1 F AO2 R S",
+    "freeman": "F R IY1 M AH0 N",
+    "alyx": "AE1 L IH0 K S",
+    "kleiner": "K L AY1 N ER0",
+    "lamarr": "L AH0 M AA1 R",
+    "vortigaunt": "V AO1 R T AH0 G AO2 N T",
+    "vortigaunts": "V AO1 R T AH0 G AO2 N T S",
+    "ravenholm": "R EY1 V AH0 N HH OW2 L M",
+    "headcrab": "HH EH1 D K R AE2 B",
+    "headcrabs": "HH EH1 D K R AE2 B Z",
+    "aperture": "AE1 P ER0 CH ER0",
+    "glados": "G L AE1 D AA2 S",
+    "wheatley": "W IY1 T L IY0",
+    "neurotoxin": "N UH0 R OW0 T AA1 K S AH0 N",
+    "saferoom": "S EY1 F R UW2 M",
+    "medkit": "M EH1 D K IH2 T",
+    "zomboss": "Z AA1 M B AO2 S",
+    "zombox": "Z AA1 M B AA2 K S",
+    "zombomb": "Z AA1 M B AA2 M"
   };
 
   function lookupExact(word) {
@@ -490,7 +523,20 @@
   }
 
   const SPEAKER_ALIASES = {
-    "mario": "mario", "luigi": "luigi", "morshu": "morshu",
+    "mario": "mario", "luigi": "luigi",
+    "morshu": "morshu", "king": "king", "harkinian": "king", "kingharkinian": "king", "king_harkinian": "king",
+    "link": "link", "gwonam": "gwonam", "ganon": "ganon",
+    "robotnik": "robotnik", "eggman": "robotnik", "drrobotnik": "robotnik",
+    "scratch": "scratch", "grounder": "grounder", "coconuts": "coconuts",
+    "gman": "gman", "g-man": "gman",
+    "breen": "breen", "wallace": "breen", "wallacebreen": "breen",
+    "kleiner": "kleiner", "drkleiner": "kleiner", "isaac": "kleiner",
+    "barney": "barney", "barneycalhoun": "barney",
+    "grigori": "grigori", "fathergrigori": "grigori",
+    "coach": "coach", "nick": "nick",
+    "cave": "cave", "cavejohnson": "cave", "johnson": "cave",
+    "glados": "glados", "wheatley": "wheatley",
+    "zomboss": "zomboss", "drzomboss": "zomboss", "edgar": "zomboss",
     "heavy": "heavy", "hwguy": "heavy",
     "soldier": "soldier", "scout": "scout",
     "demoman": "demoman", "demo": "demoman",
@@ -498,17 +544,22 @@
     "medic": "medic", "sniper": "sniper", "spy": "spy"
   };
 
+  const SPEAKER_TAG_RE = new RegExp(
+    "\\[(" + Object.keys(SPEAKER_ALIASES).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + "|pause\\s*:\\s*[\\d.]+)\\]",
+    "gi"
+  );
+
   // ---------- Full Dialogue Script Parser ----------
   // Supports:
   //  - Normal prose & punctuation (. ? ! , ; : ... newlines)
   //  - ALL CAPS or *word* emphasis
-  //  - Inline tags: [mario], [luigi], [morshu], [heavy], [soldier], [scout], [demoman], [engineer], [medic], [sniper], [spy], [pause:0.5]
+  //  - Inline tags: [mario], [robotnik]/[eggman], [king], [link], [gwonam], [ganon], [gman], [breen], [kleiner], [barney], [grigori], [coach], [nick], [cave], [glados], [wheatley], [heavy], etc., [pause:0.5]
   //  - Raw ARPAbet override: /P R IH1 N S EH0 S/
   function parseScript(rawText, defaultSpeaker, allowSpeakerTags) {
     ensureDict();
     const items = [];
     const placeholders = [];
-    let masked = rawText.replace(/\[(mario|luigi|morshu|heavy|hwguy|soldier|scout|demoman|demo|engineer|engie|engi|medic|sniper|spy|pause\s*:\s*[\d.]+)\]/gi, (m) => {
+    let masked = rawText.replace(SPEAKER_TAG_RE, (m) => {
       const idx = placeholders.length;
       placeholders.push(m);
       return ` __TAG${idx}__ `;

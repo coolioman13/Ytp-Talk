@@ -8,17 +8,36 @@
   const VIDEO_URL = "./video playing.mp4";
 
   const VOICE_CATALOG = {
-    mario:    { label: "Mario",    type: "builtin" },
-    luigi:    { label: "Luigi",    type: "builtin" },
-    morshu:   { label: "Morshu",   type: "pack", corpusUrl: "./assets/morshu/corpus.json" },
-    heavy:    { label: "Heavy",    type: "pack", corpusUrl: "./assets/tf2/heavy_corpus.json" },
-    soldier:  { label: "Soldier",  type: "pack", corpusUrl: "./assets/tf2/soldier_corpus.json" },
-    scout:    { label: "Scout",    type: "pack", corpusUrl: "./assets/tf2/scout_corpus.json" },
-    demoman:  { label: "Demoman",  type: "pack", corpusUrl: "./assets/tf2/demoman_corpus.json" },
-    engineer: { label: "Engineer", type: "pack", corpusUrl: "./assets/tf2/engineer_corpus.json" },
-    medic:    { label: "Medic",    type: "pack", corpusUrl: "./assets/tf2/medic_corpus.json" },
-    sniper:   { label: "Sniper",   type: "pack", corpusUrl: "./assets/tf2/sniper_corpus.json" },
-    spy:      { label: "Spy",      type: "pack", corpusUrl: "./assets/tf2/spy_corpus.json" }
+    mario:    { label: "Mario",             type: "builtin" },
+    luigi:    { label: "Luigi",             type: "builtin" },
+    morshu:   { label: "Morshu",            type: "pack", corpusUrl: "./assets/morshu/corpus.json" },
+    king:     { label: "King Harkinian",    type: "pack", corpusUrl: "./assets/king/corpus.json" },
+    link:     { label: "Link (CD-i)",       type: "pack", corpusUrl: "./assets/link/corpus.json" },
+    gwonam:   { label: "Gwonam",            type: "pack", corpusUrl: "./assets/gwonam/corpus.json" },
+    ganon:    { label: "Ganon (CD-i)",      type: "pack", corpusUrl: "./assets/ganon/corpus.json" },
+    robotnik: { label: "Dr. Robotnik",      type: "pack", corpusUrl: "./assets/robotnik/corpus.json" },
+    scratch:  { label: "Scratch",           type: "pack", corpusUrl: "./assets/scratch/corpus.json" },
+    grounder: { label: "Grounder",          type: "pack", corpusUrl: "./assets/grounder/corpus.json" },
+    coconuts: { label: "Coconuts",          type: "pack", corpusUrl: "./assets/coconuts/corpus.json" },
+    gman:     { label: "G-Man",             type: "pack", corpusUrl: "./assets/valve/gman_corpus.json" },
+    breen:    { label: "Wallace Breen",     type: "pack", corpusUrl: "./assets/valve/breen_corpus.json" },
+    kleiner:  { label: "Dr. Isaac Kleiner", type: "pack", corpusUrl: "./assets/valve/kleiner_corpus.json" },
+    barney:   { label: "Barney Calhoun",    type: "pack", corpusUrl: "./assets/valve/barney_corpus.json" },
+    grigori:  { label: "Father Grigori",    type: "pack", corpusUrl: "./assets/valve/grigori_corpus.json" },
+    coach:    { label: "Coach",             type: "pack", corpusUrl: "./assets/valve/coach_corpus.json" },
+    nick:     { label: "Nick",              type: "pack", corpusUrl: "./assets/valve/nick_corpus.json" },
+    cave:     { label: "Cave Johnson",      type: "pack", corpusUrl: "./assets/valve/cave_corpus.json" },
+    glados:   { label: "GLaDOS",            type: "pack", corpusUrl: "./assets/valve/glados_corpus.json" },
+    wheatley: { label: "Wheatley",          type: "pack", corpusUrl: "./assets/valve/wheatley_corpus.json" },
+    zomboss:  { label: "Dr. Zomboss",       type: "pack", corpusUrl: "./assets/zomboss/corpus.json" },
+    heavy:    { label: "Heavy",             type: "pack", corpusUrl: "./assets/tf2/heavy_corpus.json" },
+    soldier:  { label: "Soldier",           type: "pack", corpusUrl: "./assets/tf2/soldier_corpus.json" },
+    scout:    { label: "Scout",             type: "pack", corpusUrl: "./assets/tf2/scout_corpus.json" },
+    demoman:  { label: "Demoman",           type: "pack", corpusUrl: "./assets/tf2/demoman_corpus.json" },
+    engineer: { label: "Engineer",          type: "pack", corpusUrl: "./assets/tf2/engineer_corpus.json" },
+    medic:    { label: "Medic",             type: "pack", corpusUrl: "./assets/tf2/medic_corpus.json" },
+    sniper:   { label: "Sniper",            type: "pack", corpusUrl: "./assets/tf2/sniper_corpus.json" },
+    spy:      { label: "Spy",               type: "pack", corpusUrl: "./assets/tf2/spy_corpus.json" }
   };
 
   // ---------- App State ----------
@@ -195,7 +214,8 @@
 
         let visualPromise;
         if (packJson.videoType === "mp4") {
-          const vEng = new window.MarioVideoEngine(packJson.videoMinSec || 1.35);
+          const minSec = (typeof packJson.videoMinSec === "number") ? packJson.videoMinSec : 0;
+          const vEng = new window.MarioVideoEngine(minSec);
           visualPromise = fetch(encodeURI(packJson.videoUrl))
             .then(r => {
               if (!r.ok) throw new Error(`HTTP ${r.status} for ${packJson.videoUrl}`);
@@ -203,9 +223,9 @@
             })
             .then(ab => vEng.loadFromArrayBuffer(ab, (prog) => {
               setStatus(`Loading ${label} video... ${Math.round(prog * 100)}%`);
-            }, packJson.videoMinSec || 1.35))
+            }, minSec))
             .then(() => {
-              visualManager.registerMp4(id, vEng, packJson.visuals, 0, packJson.videoMinSec || 1.35);
+              visualManager.registerMp4(id, vEng, packJson.visuals, 0, minSec);
             });
         } else if (packJson.videoType === "spritesheet" && packJson.frameSheet) {
           const sheetEng = new window.TF2FrameSheetEngine(packJson.frameSheet);
