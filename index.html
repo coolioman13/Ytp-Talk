@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mario Talk</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-window">
+    <!-- Classic Top Menu Bar -->
+    <div class="menubar" id="menubar">
+      <div class="menu-root" data-menu="file">
+        <button class="menu-trigger" type="button">File</button>
+        <div class="menu-dropdown">
+          <button class="menu-item" id="act-save-mp3" type="button">
+            <span>Save Dialogue as MP3...</span><span class="shortcut">Ctrl+M</span>
+          </button>
+          <button class="menu-item" id="act-save-mp4" type="button">
+            <span>Save Dialogue as MP4...</span><span class="shortcut">Ctrl+E</span>
+          </button>
+          <button class="menu-item" id="act-save-wav" type="button">
+            <span>Save Dialogue as WAV...</span>
+          </button>
+          <div class="menu-sep"></div>
+          <button class="menu-item" id="act-open-txt" type="button">
+            <span>Open Text File...</span><span class="shortcut">Ctrl+O</span>
+          </button>
+          <button class="menu-item" id="act-save-txt" type="button">
+            <span>Save Text File...</span><span class="shortcut">Ctrl+S</span>
+          </button>
+          <div class="menu-sep"></div>
+          <button class="menu-item" id="act-load-media" type="button">
+            <span>Load Media Files Manually...</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="menu-root" data-menu="view">
+        <button class="menu-trigger" type="button">View</button>
+        <div class="menu-dropdown">
+          <button class="menu-item" id="act-toggle-video" type="button">
+            <span class="check" id="chk-video">&#10003;</span><span>Show Video Footage</span>
+          </button>
+          <button class="menu-item" id="act-toggle-phonemes" type="button">
+            <span class="check" id="chk-phonemes"></span><span>Show Phoneme Bar</span>
+          </button>
+          <div class="menu-sep"></div>
+          <button class="menu-item" id="act-open-inspector" type="button">
+            <span>Mix Inspector &amp; Manual Tweaker...</span><span class="shortcut">Ctrl+I</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="menu-root" data-menu="voice">
+        <button class="menu-trigger" type="button">Voice</button>
+        <div class="menu-dropdown">
+          <div class="menu-group-label">Hotel Mario</div>
+          <button class="menu-item" data-voice="mario" type="button">
+            <span class="check" data-vchk="mario">&#9679;</span><span>Mario (Recommended)</span>
+          </button>
+          <button class="menu-item" data-voice="luigi" type="button">
+            <span class="check" data-vchk="luigi"></span><span>Luigi</span>
+          </button>
+          <div class="menu-sep"></div>
+          <div class="menu-group-label">CD-i Zelda</div>
+          <button class="menu-item" data-voice="morshu" type="button">
+            <span class="check" data-vchk="morshu"></span><span>Morshu</span>
+          </button>
+          <div class="menu-sep"></div>
+          <div class="menu-group-label">Team Fortress 2</div>
+          <button class="menu-item" data-voice="heavy" type="button">
+            <span class="check" data-vchk="heavy"></span><span>Heavy</span>
+          </button>
+          <button class="menu-item" data-voice="soldier" type="button">
+            <span class="check" data-vchk="soldier"></span><span>Soldier</span>
+          </button>
+          <button class="menu-item" data-voice="scout" type="button">
+            <span class="check" data-vchk="scout"></span><span>Scout</span>
+          </button>
+          <button class="menu-item" data-voice="demoman" type="button">
+            <span class="check" data-vchk="demoman"></span><span>Demoman</span>
+          </button>
+          <button class="menu-item" data-voice="engineer" type="button">
+            <span class="check" data-vchk="engineer"></span><span>Engineer</span>
+          </button>
+          <button class="menu-item" data-voice="medic" type="button">
+            <span class="check" data-vchk="medic"></span><span>Medic</span>
+          </button>
+          <button class="menu-item" data-voice="sniper" type="button">
+            <span class="check" data-vchk="sniper"></span><span>Sniper</span>
+          </button>
+          <button class="menu-item" data-voice="spy" type="button">
+            <span class="check" data-vchk="spy"></span><span>Spy</span>
+          </button>
+          <div class="menu-sep"></div>
+          <button class="menu-item" id="act-toggle-tags" type="button">
+            <span class="check" id="chk-tags">&#10003;</span><span>Allow Inline [character] Tags</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="menu-root" data-menu="settings">
+        <button class="menu-trigger" id="act-open-settings" type="button">Settings</button>
+      </div>
+
+      <div class="menu-root" data-menu="about">
+        <button class="menu-trigger" id="act-open-about" type="button">About</button>
+      </div>
+
+      <div class="menu-status" id="menu-status"></div>
+    </div>
+
+    <!-- Center Synced Video Canvas -->
+    <div class="stage-area" id="stage-area">
+      <canvas id="viewport" width="480" height="360"></canvas>
+    </div>
+
+    <!-- Optional Phoneme Strip (hidden by default) -->
+    <div class="phoneme-bar" id="phoneme-bar"></div>
+
+    <!-- Simple Dialogue Textbox -->
+    <div class="textbox-wrap">
+      <textarea id="dialogue-input" spellcheck="false">Nice of the princess to invite us over for a picnic, eh Luigi? Welcome to Mario Talk!</textarea>
+    </div>
+
+    <!-- Simple Bottom Playback Bar -->
+    <div class="controls-bar">
+      <button class="win-btn" id="btn-load" type="button">Load</button>
+      <button class="win-btn" id="btn-play" type="button" disabled>Play</button>
+      <input type="range" id="seek-slider" min="0" max="1" step="0.001" value="0" disabled>
+      <span class="time-readout" id="time-readout">0.00 / 0.00</span>
+    </div>
+  </div>
+
+  <!-- Hidden file inputs -->
+  <input type="file" id="file-txt-input" accept=".txt,text/plain" style="display:none">
+  <input type="file" id="file-media-input" multiple accept="audio/*,video/*,.mp3,.mp4" style="display:none">
+
+  <!-- ==================== SETTINGS DIALOG ==================== -->
+  <div class="modal-backdrop" id="modal-settings">
+    <div class="qt-dialog settings-dialog">
+      <div class="qt-dialog-header">
+        <span>Mario Talk Settings</span>
+        <button class="qt-close-x" data-close="modal-settings" type="button">&times;</button>
+      </div>
+      <div class="qt-dialog-body">
+        <div class="preset-row">
+          <label for="set-preset">Preset:</label>
+          <select class="qt-select" id="set-preset">
+            <option value="godlike">Godlike Natural (Default)</option>
+            <option value="broadcast">Ultra-Clean Studio</option>
+            <option value="ytp_classic">Classic YTP Sentence Mix</option>
+            <option value="morshu_style">Classic MorshuTalk Style</option>
+            <option value="cartoon_expressive">Expressive Hotel Mario</option>
+          </select>
+          <button class="win-btn" id="btn-reroll-seed" type="button">Re-roll Takes</button>
+          <button class="win-btn" id="btn-reset-settings" type="button">Reset Defaults</button>
+        </div>
+
+        <div class="qt-tabs" id="settings-tabs">
+          <button class="qt-tab active" data-tab="tab-mixing" type="button">Mixing</button>
+          <button class="qt-tab" data-tab="tab-pitch" type="button">Pitch &amp; Prosody</button>
+          <button class="qt-tab" data-tab="tab-timing" type="button">Timing &amp; Rhythm</button>
+          <button class="qt-tab" data-tab="tab-dsp" type="button">Audio Polish</button>
+          <button class="qt-tab" data-tab="tab-video" type="button">Video &amp; Export</button>
+        </div>
+
+        <!-- TAB 1: MIXING -->
+        <div class="tab-panel active" id="tab-mixing">
+          <div class="setting-group">
+            <div class="setting-group-title">Voice &amp; Unit Selection Engine</div>
+            <div class="setting-row">
+              <label for="set-voice">Active Voice</label>
+              <select class="qt-select" id="set-voice">
+                <optgroup label="Hotel Mario">
+                  <option value="mario">Mario (Recommended — 265 tokens)</option>
+                  <option value="luigi">Luigi (36 tokens)</option>
+                </optgroup>
+                <optgroup label="CD-i Zelda">
+                  <option value="morshu">Morshu (Intro + Refuses Sale, synced footage)</option>
+                </optgroup>
+                <optgroup label="Team Fortress 2">
+                  <option value="heavy">Heavy (TF2 — 392 words, 39/39 phonemes)</option>
+                  <option value="soldier">Soldier (TF2 — 643 words, 38/39 phonemes)</option>
+                  <option value="scout">Scout (TF2 — 548 words, 39/39 phonemes)</option>
+                  <option value="demoman">Demoman (TF2 — 406 words, 38/39 phonemes)</option>
+                  <option value="engineer">Engineer (TF2 — 591 words, 38/39 phonemes)</option>
+                  <option value="medic">Medic (TF2 — 209 words, 38/39 phonemes)</option>
+                  <option value="sniper">Sniper (TF2 — 531 words, 39/39 phonemes)</option>
+                  <option value="spy">Spy (TF2 — 540 words, 39/39 phonemes)</option>
+                </optgroup>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="set-luigiMode">Luigi Missing Phonemes</label>
+              <select class="qt-select" id="set-luigiMode">
+                <option value="hybrid">Hybrid Pitch-Matched (Recommended)</option>
+                <option value="pure">100% Pure Luigi Clips Only</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="set-mixMode">Unit Selection Mode</label>
+              <select class="qt-select" id="set-mixMode">
+                <option value="viterbi">Viterbi Godlike (Words + Syllables + Phonemes)</option>
+                <option value="word_first">Whole-Word Priority (Max Intact Words)</option>
+                <option value="phoneme_only">Single Phoneme Only (MorshuTalk Classic)</option>
+              </select>
+            </div>
+            <div class="setting-row check-row">
+              <label><input type="checkbox" id="set-crossWordPhrases"> Allow multi-word contiguous phrase matching (e.g. "find the princess")</label>
+            </div>
+            <div class="setting-row check-row">
+              <label><input type="checkbox" id="set-allowSpeakerTags"> Allow inline [mario], [luigi], [morshu], [heavy], [spy], etc. tags</label>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-group-title">Viterbi Optimization Weights</div>
+            <div class="setting-row">
+              <label for="set-contiguousBonus">Word / Syllable Continuity Bonus</label>
+              <input type="range" id="set-contiguousBonus" min="0" max="16" step="0.5">
+              <span class="setting-val" id="val-contiguousBonus"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-coarticWeight">Coarticulation Context Match</label>
+              <input type="range" id="set-coarticWeight" min="0" max="4" step="0.1">
+              <span class="setting-val" id="val-coarticWeight"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-qualityWeight">Acoustic Clarity / Gold-Take Bias</label>
+              <input type="range" id="set-qualityWeight" min="0" max="10" step="0.25">
+              <span class="setting-val" id="val-qualityWeight"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-varietyPenalty">Anti-Repetition Variety</label>
+              <input type="range" id="set-varietyPenalty" min="0" max="10" step="0.25">
+              <span class="setting-val" id="val-varietyPenalty"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-randomness">Take Variation Randomness</label>
+              <input type="range" id="set-randomness" min="0" max="1" step="0.02">
+              <span class="setting-val" id="val-randomness"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: PITCH & PROSODY -->
+        <div class="tab-panel" id="tab-pitch">
+          <div class="setting-group">
+            <div class="setting-group-title">Pitch Leveling &amp; Tuning</div>
+            <div class="setting-row">
+              <label for="set-pitchMatch">Auto Pitch Homogenization</label>
+              <input type="range" id="set-pitchMatch" min="0" max="1" step="0.02">
+              <span class="setting-val" id="val-pitchMatch"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-pitchShiftSemitones">Base Pitch Shift (Semitones)</label>
+              <input type="range" id="set-pitchShiftSemitones" min="-12" max="12" step="0.5">
+              <span class="setting-val" id="val-pitchShiftSemitones"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-pitchMode">Pitch Shift Algorithm</label>
+              <select class="qt-select" id="set-pitchMode">
+                <option value="wsola">WSOLA Pitch-Preserving (Clean Natural)</option>
+                <option value="resample">Classic Tape Resample (Retro YTP)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-group-title">Sentence Intonation &amp; Expression</div>
+            <div class="setting-row">
+              <label for="set-prosodyStrength">Natural Intonation Strength (? / ! / .)</label>
+              <input type="range" id="set-prosodyStrength" min="0" max="1.5" step="0.05">
+              <span class="setting-val" id="val-prosodyStrength"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-emphasisBoost">ALL CAPS / *Emphasis* Boost</label>
+              <input type="range" id="set-emphasisBoost" min="0" max="2" step="0.05">
+              <span class="setting-val" id="val-emphasisBoost"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-vibratoAmount">Expressive Vibrato / Wobble</label>
+              <input type="range" id="set-vibratoAmount" min="0" max="0.5" step="0.02">
+              <span class="setting-val" id="val-vibratoAmount"></span>
+            </div>
+            <p class="setting-hint">Tip: End a sentence with <b>?</b> for automatic rising question pitch, use <b>ALL CAPS</b> or <b>*word*</b> for emphasis, or write <b>/P R IH1 N S EH0 S/</b> for manual ARPAbet.</p>
+          </div>
+        </div>
+
+        <!-- TAB 3: TIMING & RHYTHM -->
+        <div class="tab-panel" id="tab-timing">
+          <div class="setting-group">
+            <div class="setting-group-title">Tempo &amp; Splice Transitions</div>
+            <div class="setting-row">
+              <label for="set-speed">Speaking Speed</label>
+              <input type="range" id="set-speed" min="0.5" max="2.0" step="0.02">
+              <span class="setting-val" id="val-speed"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-durationNorm">Phoneme Duration Normalization</label>
+              <input type="range" id="set-durationNorm" min="0" max="1" step="0.02">
+              <span class="setting-val" id="val-durationNorm"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-crossfadeMs">Splice Crossfade Overlap (ms)</label>
+              <input type="range" id="set-crossfadeMs" min="0" max="35" step="1">
+              <span class="setting-val" id="val-crossfadeMs"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-stopClosureMs">Stop Consonant Closure Gap (ms)</label>
+              <input type="range" id="set-stopClosureMs" min="0" max="45" step="1">
+              <span class="setting-val" id="val-stopClosureMs"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-wordGapMs">Word Boundary Micro-Gap (ms)</label>
+              <input type="range" id="set-wordGapMs" min="0" max="60" step="1">
+              <span class="setting-val" id="val-wordGapMs"></span>
+            </div>
+            <div class="setting-row check-row">
+              <label><input type="checkbox" id="set-smartCrossfade"> Smart class-aware crossfades (crisp stops, smooth vowels)</label>
+            </div>
+            <div class="setting-row check-row">
+              <label><input type="checkbox" id="set-preBoundaryLengthen"> Natural pre-boundary final vowel lengthening</label>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-group-title">Punctuation Pauses</div>
+            <div class="setting-row">
+              <label for="set-commaPauseMs">Comma Pause (,)</label>
+              <input type="range" id="set-commaPauseMs" min="50" max="800" step="10">
+              <span class="setting-val" id="val-commaPauseMs"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-periodPauseMs">Period Pause (.)</label>
+              <input type="range" id="set-periodPauseMs" min="100" max="1200" step="10">
+              <span class="setting-val" id="val-periodPauseMs"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-questionPauseMs">Question / Exclamation Pause (? !)</label>
+              <input type="range" id="set-questionPauseMs" min="100" max="1200" step="10">
+              <span class="setting-val" id="val-questionPauseMs"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-newlinePauseMs">Line Break Pause</label>
+              <input type="range" id="set-newlinePauseMs" min="100" max="1200" step="10">
+              <span class="setting-val" id="val-newlinePauseMs"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: AUDIO POLISH -->
+        <div class="tab-panel" id="tab-dsp">
+          <div class="setting-group">
+            <div class="setting-group-title">Dynamics &amp; Clarity DSP</div>
+            <div class="setting-row">
+              <label for="set-loudnessLeveling">Per-Unit Loudness Leveling</label>
+              <input type="range" id="set-loudnessLeveling" min="0" max="1" step="0.02">
+              <span class="setting-val" id="val-loudnessLeveling"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-consonantBoostDb">Consonant Clarity Boost (dB)</label>
+              <input type="range" id="set-consonantBoostDb" min="-6" max="6" step="0.2">
+              <span class="setting-val" id="val-consonantBoostDb"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-presenceEq">Voice Presence &amp; Air EQ</label>
+              <input type="range" id="set-presenceEq" min="0" max="1" step="0.02">
+              <span class="setting-val" id="val-presenceEq"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-highPassHz">High-Pass Rumble Filter (Hz)</label>
+              <input type="range" id="set-highPassHz" min="0" max="240" step="5">
+              <span class="setting-val" id="val-highPassHz"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-masterGainDb">Master Output Gain (dB)</label>
+              <input type="range" id="set-masterGainDb" min="-12" max="6" step="0.5">
+              <span class="setting-val" id="val-masterGainDb"></span>
+            </div>
+            <div class="setting-row check-row">
+              <label><input type="checkbox" id="set-softLimiter"> Soft-knee mastering limiter (prevents clipping)</label>
+            </div>
+            <div class="setting-row check-row">
+              <label><input type="checkbox" id="set-zeroCrossSnap"> Zero-crossing boundary snap (eliminates cut clicks)</label>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 5: VIDEO & EXPORT -->
+        <div class="tab-panel" id="tab-video">
+          <div class="setting-group">
+            <div class="setting-group-title">Footage Synchronization (video playing.mp4)</div>
+            <div class="setting-row">
+              <label for="set-videoMode">Video Sync Mode</label>
+              <select class="qt-select" id="set-videoMode">
+                <option value="exact">Exact Clip Sync (Authentic Cutscene Footage)</option>
+                <option value="closeup">Close-Up Lip-Sync (MorshuTalk Style)</option>
+                <option value="freeze">Static Character Portrait</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="set-minVisualCutMs">Anti-Flicker Min Cut Hold (ms)</label>
+              <input type="range" id="set-minVisualCutMs" min="0" max="200" step="5">
+              <span class="setting-val" id="val-minVisualCutMs"></span>
+            </div>
+            <div class="setting-row">
+              <label for="set-idleBehavior">Silence / Pause Frame</label>
+              <select class="qt-select" id="set-idleBehavior">
+                <option value="character">Character Idle Smile Frame</option>
+                <option value="hold">Hold Last Spoken Frame</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="set-avSyncOffsetMs">Fine A/V Sync Offset (ms)</label>
+              <input type="range" id="set-avSyncOffsetMs" min="-150" max="150" step="5">
+              <span class="setting-val" id="val-avSyncOffsetMs"></span>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-group-title">MP3 &amp; MP4 Export Quality</div>
+            <div class="setting-row">
+              <label for="set-mp3Bitrate">MP3 Bitrate</label>
+              <select class="qt-select" id="set-mp3Bitrate">
+                <option value="128">128 kbps</option>
+                <option value="192">192 kbps (Recommended)</option>
+                <option value="256">256 kbps</option>
+                <option value="320">320 kbps (Max)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="set-mp4Fps">MP4 Frame Rate</label>
+              <select class="qt-select" id="set-mp4Fps">
+                <option value="24">24 fps</option>
+                <option value="30">30 fps (Native)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="set-mp4BitrateMbps">MP4 Video Bitrate</label>
+              <select class="qt-select" id="set-mp4BitrateMbps">
+                <option value="1">1 Mbps (Compact)</option>
+                <option value="2">2 Mbps (Recommended)</option>
+                <option value="4">4 Mbps (High)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="qt-dialog-footer">
+        <button class="win-btn" id="btn-apply-settings" type="button">Apply &amp; Load</button>
+        <button class="win-btn" data-close="modal-settings" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MIX INSPECTOR DIALOG ==================== -->
+  <div class="modal-backdrop" id="modal-inspector">
+    <div class="qt-dialog inspector-dialog">
+      <div class="qt-dialog-header">
+        <span>Mix Inspector &amp; Manual Unit Tweaker</span>
+        <button class="qt-close-x" data-close="modal-inspector" type="button">&times;</button>
+      </div>
+      <div class="qt-dialog-body">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span id="inspector-summary">Load a line first to inspect and fine-tune individual spliced clips.</span>
+          <button class="win-btn" id="btn-clear-overrides" type="button">Clear Manual Tweaks</button>
+        </div>
+        <div class="inspector-table-wrap">
+          <table class="inspector-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Word</th>
+                <th>Phonemes</th>
+                <th>Source Take</th>
+                <th>Dur</th>
+                <th>Pitch (st)</th>
+                <th>Speed</th>
+                <th>Gain (dB)</th>
+                <th>Solo</th>
+              </tr>
+            </thead>
+            <tbody id="inspector-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="qt-dialog-footer">
+        <button class="win-btn" id="btn-apply-inspector" type="button">Apply Tweaks &amp; Reload</button>
+        <button class="win-btn" data-close="modal-inspector" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== EXPORT PROGRESS DIALOG ==================== -->
+  <div class="modal-backdrop" id="modal-export">
+    <div class="qt-dialog small-dialog">
+      <div class="qt-dialog-header">
+        <span id="export-title">Exporting Dialogue...</span>
+      </div>
+      <div class="qt-dialog-body">
+        <div id="export-status">Preparing...</div>
+        <div class="progress-track"><div class="progress-fill" id="export-fill"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== ABOUT DIALOG ==================== -->
+  <div class="modal-backdrop" id="modal-about">
+    <div class="qt-dialog small-dialog">
+      <div class="qt-dialog-header">
+        <span>About Mario Talk</span>
+        <button class="qt-close-x" data-close="modal-about" type="button">&times;</button>
+      </div>
+      <div class="qt-dialog-body about-body">
+        <p><b>Mario Talk</b> — Hotel Mario Sentence Mixing Synthesizer (HTML5)</p>
+        <p>Inspired by MorshuTalk, upgraded with Viterbi multi-scale unit selection (whole words, syllables, diphones, and phonemes), WSOLA pitch/duration matching, natural sentence prosody, synced Hotel Mario footage, and direct client-side MP3/MP4 export.</p>
+        <div class="about-box">Included Characters:
+- Hotel Mario: Mario (Recommended, 265 tokens), Luigi (36 tokens)
+- CD-i Zelda: Morshu (Intro + Refuses Sale, synced footage)
+- Team Fortress 2: Heavy, Soldier, Scout, Demoman, Engineer,
+  Medic, Sniper, Spy (studio lines + clean Meet the Team clips
+  + random Meet the Team talking frames)
+- Lexicon: 125,965-word offline CMUDict + NRL G2P rules
+
+Inline Director Tags:
+  [mario] [luigi] [morshu] [heavy] [soldier] [scout]
+  [demoman] [engineer] [medic] [sniper] [spy]
+  [pause:0.5]         - Custom pause in seconds
+  ALL CAPS / *word*   - Emphasis pitch &amp; punch boost
+  /P R IH1 N S EH0 S/ - Manual ARPAbet phonemes</div>
+      </div>
+      <div class="qt-dialog-footer">
+        <button class="win-btn" data-close="modal-about" type="button">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== LOCAL MEDIA FALLBACK DIALOG ==================== -->
+  <div class="modal-backdrop" id="modal-media">
+    <div class="qt-dialog small-dialog">
+      <div class="qt-dialog-header">
+        <span>Select Hotel Mario Media Files</span>
+        <button class="qt-close-x" data-close="modal-media" type="button">&times;</button>
+      </div>
+      <div class="qt-dialog-body about-body">
+        <p id="media-modal-msg">Your browser blocked auto-loading local files (<code>file://</code> security policy).</p>
+        <p>Click below to select <b>Intro [vocals].mp3</b> and <b>video playing.mp4</b> together — or launch <b>Start Mario Talk.bat</b> for instant automatic loading!</p>
+      </div>
+      <div class="qt-dialog-footer">
+        <button class="win-btn" id="btn-pick-media" type="button">Select MP3 &amp; MP4...</button>
+        <button class="win-btn" data-close="modal-media" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Offline Bundled Libraries & Engine Modules -->
+  <script src="lib/cmudict.js"></script>
+  <script src="lib/corpus.js"></script>
+  <script src="lib/lame.min.js"></script>
+  <script src="lib/mp4-muxer.js"></script>
+  <script src="js/g2p.js"></script>
+  <script src="js/synth.js"></script>
+  <script src="js/video_engine.js"></script>
+  <script src="js/exporter.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

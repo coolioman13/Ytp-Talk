@@ -1,0 +1,620 @@
+/* Mario Talk — Simple Classic Desktop / Qt Look (Identical to MorshuTalk) */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #f5f5f5;
+  color: #000000;
+  font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+  font-size: 12px;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Main App Frame */
+.app-window {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: #f5f5f5;
+}
+
+/* Classic Top Menu Bar (File, View, Voice, Settings, About) */
+.menubar {
+  display: flex;
+  align-items: center;
+  height: 23px;
+  background: #ffffff;
+  border-bottom: 1px solid #e0e0e0;
+  padding: 0 2px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 100;
+}
+
+.menu-root {
+  position: relative;
+}
+
+.menu-trigger {
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 2px 8px;
+  height: 21px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #000000;
+  cursor: default;
+  line-height: 15px;
+}
+
+.menu-trigger:hover,
+.menu-root.open .menu-trigger {
+  background: #e5f3ff;
+  border-color: #cce8ff;
+}
+
+.menu-dropdown {
+  display: none;
+  position: absolute;
+  top: 21px;
+  left: 0;
+  min-width: 225px;
+  background: #f2f2f2;
+  border: 1px solid #cccccc;
+  box-shadow: 2px 2px 4px rgba(0, 0, 0, 0.18);
+  padding: 2px 0;
+  z-index: 200;
+}
+
+.menu-root.open .menu-dropdown {
+  display: block;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 4px 14px 4px 24px;
+  background: transparent;
+  border: none;
+  font-family: inherit;
+  font-size: 12px;
+  color: #000000;
+  text-align: left;
+  cursor: default;
+  position: relative;
+}
+
+.menu-item:hover:not(:disabled) {
+  background: #91c9f7;
+}
+
+.menu-item:disabled {
+  color: #888888;
+}
+
+.menu-item .check {
+  position: absolute;
+  left: 7px;
+  font-size: 11px;
+  width: 14px;
+  text-align: center;
+}
+
+.menu-item .shortcut {
+  color: #555555;
+  margin-left: 18px;
+  font-size: 11px;
+}
+
+.menu-sep {
+  height: 1px;
+  background: #d7d7d7;
+  margin: 3px 4px;
+}
+
+.menu-group-label {
+  padding: 2px 14px 2px 10px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #666666;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+/* Subtle right-aligned status indicator inside menubar (only shown while loading/busy) */
+.menu-status {
+  margin-left: auto;
+  padding-right: 10px;
+  font-size: 11px;
+  color: #555555;
+}
+
+/* Center Character Footage Area */
+.stage-area {
+  flex: 1 1 auto;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px 4px 12px;
+  background: #f5f5f5;
+  overflow: hidden;
+}
+
+.stage-area.hidden {
+  display: none;
+}
+
+#viewport {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  display: block;
+  background: #f5f5f5;
+  image-rendering: auto;
+}
+
+/* Optional Phoneme Preview Strip (hidden by default to match screenshot) */
+.phoneme-bar {
+  display: none;
+  margin: 0 10px 4px 10px;
+  padding: 3px 6px;
+  background: #ffffff;
+  border: 1px solid #c8c8c8;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  color: #333333;
+  white-space: nowrap;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.phoneme-bar.visible {
+  display: block;
+}
+
+/* Classic White Dialogue Textarea with Blue Focus Outline & Visible Scrollbar */
+.textbox-wrap {
+  padding: 2px 10px 4px 10px;
+  flex-shrink: 0;
+}
+
+#dialogue-input {
+  display: block;
+  width: 100%;
+  height: 106px;
+  resize: none;
+  padding: 4px 6px;
+  background: #ffffff;
+  color: #000000;
+  border: 1px solid #5598d7;
+  outline: none;
+  font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-y: scroll;
+  user-select: text;
+}
+
+#dialogue-input:focus {
+  border-color: #0078d7;
+}
+
+/* Bottom Controls Row (Identical to MorshuTalk screenshot: [Load] [Stop] [Slider] 11.65 / 52.32) */
+.controls-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px 8px 10px;
+  background: #f5f5f5;
+  flex-shrink: 0;
+}
+
+.win-btn {
+  min-width: 54px;
+  height: 24px;
+  padding: 0 10px;
+  background: linear-gradient(to bottom, #fdfdfd 0%, #ededed 100%);
+  border: 1px solid #b5b5b5;
+  border-radius: 2px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #000000;
+  cursor: default;
+  line-height: 22px;
+}
+
+.win-btn:hover:not(:disabled) {
+  background: linear-gradient(to bottom, #f2f9ff 0%, #e1f0fc 100%);
+  border-color: #3c7fb1;
+}
+
+.win-btn:active:not(:disabled) {
+  background: linear-gradient(to bottom, #d9ecfa 0%, #cce4f7 100%);
+  border-color: #2c628b;
+}
+
+.win-btn:disabled {
+  color: #888888;
+  background: #f0f0f0;
+  border-color: #cccccc;
+}
+
+/* Classic Seek Slider Matching Screenshot */
+#seek-slider {
+  flex: 1 1 auto;
+  height: 22px;
+  margin: 0 4px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+#seek-slider:focus {
+  outline: none;
+}
+
+#seek-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  background: #e2e2e2;
+  border: 1px solid #c4c4c4;
+  border-radius: 1px;
+}
+
+#seek-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 21px;
+  margin-top: -9px;
+  background: #ffffff;
+  border: 1px solid #a8a8a8;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 #ffffff;
+}
+
+#seek-slider::-webkit-slider-thumb:hover {
+  border-color: #0078d7;
+  background: #f4faff;
+}
+
+#seek-slider::-moz-range-track {
+  height: 4px;
+  background: #e2e2e2;
+  border: 1px solid #c4c4c4;
+  border-radius: 1px;
+}
+
+#seek-slider::-moz-range-thumb {
+  width: 11px;
+  height: 21px;
+  background: #ffffff;
+  border: 1px solid #a8a8a8;
+  border-radius: 2px;
+}
+
+.time-readout {
+  min-width: 82px;
+  text-align: right;
+  font-size: 12px;
+  color: #000000;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ========================================================
+   Classic Windows / Qt Modal Dialogs (Settings, Inspector, Export, About)
+   ======================================================== */
+.modal-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.25);
+  z-index: 500;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-backdrop.open {
+  display: flex;
+}
+
+.qt-dialog {
+  background: #f0f0f0;
+  border: 1px solid #888888;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  max-width: 94vw;
+  max-height: 90vh;
+  color: #000000;
+}
+
+.qt-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px 5px 10px;
+  background: #ffffff;
+  border-bottom: 1px solid #d4d4d4;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.qt-close-x {
+  background: transparent;
+  border: 1px solid transparent;
+  width: 22px;
+  height: 20px;
+  font-size: 13px;
+  line-height: 16px;
+  cursor: default;
+  color: #333333;
+}
+
+.qt-close-x:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
+.qt-dialog-body {
+  padding: 10px 12px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.qt-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #f0f0f0;
+  border-top: 1px solid #d4d4d4;
+}
+
+/* Settings Dialog Layout */
+.settings-dialog {
+  width: 610px;
+  height: 520px;
+}
+
+.preset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #d4d4d4;
+  flex-wrap: wrap;
+}
+
+.preset-row label {
+  font-weight: 600;
+}
+
+.qt-select, .qt-input {
+  height: 23px;
+  padding: 1px 5px;
+  background: #ffffff;
+  border: 1px solid #ababab;
+  font-family: inherit;
+  font-size: 12px;
+  color: #000000;
+}
+
+.qt-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid #bcbcbc;
+  margin-bottom: 10px;
+}
+
+.qt-tab {
+  padding: 4px 11px;
+  background: #e4e4e4;
+  border: 1px solid #bcbcbc;
+  border-bottom: none;
+  font-family: inherit;
+  font-size: 12px;
+  color: #000000;
+  cursor: default;
+  position: relative;
+  top: 1px;
+}
+
+.qt-tab.active {
+  background: #f0f0f0;
+  border-bottom: 1px solid #f0f0f0;
+  font-weight: 600;
+}
+
+.tab-panel {
+  display: none;
+}
+
+.tab-panel.active {
+  display: block;
+}
+
+.setting-group {
+  border: 1px solid #cccccc;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  background: #f6f6f6;
+}
+
+.setting-group-title {
+  font-weight: 600;
+  font-size: 11px;
+  color: #333333;
+  margin-bottom: 7px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.setting-row {
+  display: grid;
+  grid-template-columns: 210px 1fr 64px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.setting-row:last-child {
+  margin-bottom: 0;
+}
+
+.setting-row.check-row {
+  grid-template-columns: 1fr;
+}
+
+.setting-row .qt-select {
+  grid-column: 2 / 4;
+  width: 100%;
+  height: 24px;
+}
+
+.setting-row label {
+  font-size: 12px;
+  color: #111111;
+}
+
+.setting-row input[type="range"] {
+  width: 100%;
+  margin: 0;
+}
+
+.setting-val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #222222;
+}
+
+.setting-hint {
+  font-size: 11px;
+  color: #555555;
+  margin: 4px 0 0 0;
+  line-height: 1.35;
+}
+
+/* Mix Inspector Dialog */
+.inspector-dialog {
+  width: 780px;
+  height: 520px;
+}
+
+.inspector-table-wrap {
+  border: 1px solid #bcbcbc;
+  background: #ffffff;
+  overflow: auto;
+  height: 375px;
+}
+
+.inspector-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.inspector-table th {
+  position: sticky;
+  top: 0;
+  background: #eaeaea;
+  border-bottom: 1px solid #bcbcbc;
+  border-right: 1px solid #d4d4d4;
+  padding: 4px 6px;
+  text-align: left;
+  font-weight: 600;
+  z-index: 2;
+}
+
+.inspector-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid #eeeeee;
+  border-right: 1px solid #f0f0f0;
+  vertical-align: middle;
+}
+
+.inspector-table tr:hover td {
+  background: #edf6ff;
+}
+
+.inspector-table tr.borrowed td {
+  background: #fff9e8;
+}
+
+.inspector-mini-btn {
+  padding: 1px 6px;
+  font-size: 11px;
+  background: #f4f4f4;
+  border: 1px solid #b0b0b0;
+  cursor: pointer;
+}
+
+.inspector-mini-btn:hover {
+  background: #e1f0fc;
+  border-color: #3c7fb1;
+}
+
+.inspector-num {
+  width: 52px;
+  height: 20px;
+  font-size: 11px;
+  padding: 0 3px;
+  border: 1px solid #b5b5b5;
+}
+
+/* Export Progress & About & Media Picker Dialogs */
+.small-dialog {
+  width: 420px;
+}
+
+.progress-track {
+  width: 100%;
+  height: 18px;
+  background: #e6e6e6;
+  border: 1px solid #bcbcbc;
+  margin: 10px 0 6px 0;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: #06b025;
+  transition: width 80ms linear;
+}
+
+.about-body p {
+  margin: 0 0 8px 0;
+  line-height: 1.45;
+}
+
+.about-box {
+  background: #ffffff;
+  border: 1px solid #cccccc;
+  padding: 7px 9px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  margin: 8px 0;
+  user-select: text;
+}
