@@ -51,6 +51,8 @@
     { voice: "zomboss",  text: "Attention homeowners! We are coming for your brains, and also your free wifi password!" },
     { voice: "papyrus",  text: "I'm going back to my puzzles now! They're pretty bonerific if I do say so myself, human!" },
     { voice: "papyrus",  text: "You see, I actually like giraffes! Would you like to hang out sometime, you cool dude?" },
+    { voice: "sans",     text: "All I'm gonna tell you mate, is that if you keep going on the way you're going, you are gonna have a bad time!" },
+    { voice: "sans",     text: "Hey, why couldn't the skeleton go to the prom? Nah mate, 'cause he was ugly, fat, and no one liked him!" },
     { voice: "heavy",    text: "Who touched my gun?! Sandvich makes me strong, cry some more!" },
     { voice: "soldier",  text: "If fighting is sure to result in victory, then you must fight! Sun Tzu said that!" },
     { voice: "scout",    text: "Think fast chucklenuts! Grass grows, birds fly, and brother, I hurt people!" },

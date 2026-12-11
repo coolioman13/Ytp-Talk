@@ -30,6 +30,9 @@
             <span>Save Text File...</span><span class="shortcut">Ctrl+S</span>
           </button>
           <div class="menu-sep"></div>
+          <button class="menu-item" id="act-import-dlc-file" type="button">
+            <span>Import Voice Pack / DLC (.zip)...</span>
+          </button>
           <button class="menu-item" id="act-load-media" type="button">
             <span>Load Media Files Manually...</span>
           </button>
@@ -68,10 +71,6 @@
           </button>
           <button class="menu-item" data-mode="choicer" type="button">
             <span class="check" data-mchk="choicer"></span><span>Choicer Voicer (Single / Online MP)</span>
-          </button>
-          <div class="menu-sep"></div>
-          <button class="menu-item" data-mode="creator" type="button">
-            <span class="check" data-mchk="creator"></span><span>Custom Character Creator</span>
           </button>
         </div>
       </div>
@@ -163,6 +162,9 @@
           <button class="menu-item" data-voice="papyrus" type="button">
             <span class="check" data-vchk="papyrus"></span><span>Papyrus</span>
           </button>
+          <button class="menu-item" data-voice="sans" type="button">
+            <span class="check" data-vchk="sans"></span><span>Sans</span>
+          </button>
           <div class="menu-sep"></div>
           <div class="menu-group-label">Team Fortress 2</div>
           <button class="menu-item" data-voice="heavy" type="button">
@@ -191,8 +193,11 @@
           </button>
           <div id="voice-menu-custom-slot"></div>
           <div class="menu-sep"></div>
-          <button class="menu-item" id="act-open-creator" type="button">
-            <span class="check">+</span><span>Create Custom Character...</span>
+          <button class="menu-item" id="act-import-dlc-voice" type="button">
+            <span class="check">+</span><span>Import Voice Pack / DLC (.zip)...</span>
+          </button>
+          <button class="menu-item" id="act-manage-dlc" type="button">
+            <span class="check"></span><span>Manage DLC Voice Packs...</span>
           </button>
           <button class="menu-item" id="act-toggle-tags" type="button">
             <span class="check" id="chk-tags">&#10003;</span><span>Allow Inline [character] Tags</span>
@@ -244,14 +249,12 @@
 
     <!-- MODE 4: Choicer Voicer (Singleplayer & GitHub Pages Online Multiplayer) -->
     <div id="mode-choicer" class="mode-view"></div>
-
-    <!-- MODE 5: Custom Character Creator (Local Characters for Classic, YTP, Lyrics & Solo Choicer) -->
-    <div id="mode-creator" class="mode-view"></div>
   </div>
 
   <!-- Hidden file inputs -->
   <input type="file" id="file-txt-input" accept=".txt,text/plain" style="display:none">
   <input type="file" id="file-media-input" multiple accept="audio/*,video/*,.mp3,.mp4" style="display:none">
+  <input type="file" id="file-dlc-zip-input" multiple accept=".zip,.mariotalk.zip,application/zip" style="display:none">
 
   <!-- ==================== SETTINGS DIALOG ==================== -->
   <div class="modal-backdrop" id="modal-settings">
@@ -327,6 +330,7 @@
                 </optgroup>
                 <optgroup label="If Undertale Was Realistic">
                   <option value="papyrus">Papyrus (113 words, 38/39 phs, synced footage)</option>
+                  <option value="sans">Sans (92 words, 37/39 phs, synced footage)</option>
                 </optgroup>
                 <optgroup label="Team Fortress 2">
                   <option value="heavy">Heavy (TF2 — 392 words, 39/39 phonemes)</option>
@@ -666,7 +670,7 @@
         <p><b>Mario Talk</b> — Hotel Mario Sentence Mixing &amp; YTP Studio (HTML5)</p>
         <p>Inspired by MorshuTalk, upgraded with Viterbi multi-scale unit selection, WSOLA pitch/duration matching, synced character footage, direct client-side MP3/MP4 export, and 4 built-in studio modes (100% static &amp; GitHub Pages ready).</p>
         <div class="about-box">Modes (Top Menu &rarr; Modes):
-- Classic Line Maker: Sentence mixing across 30 characters + MP3/MP4/WAV
+- Classic Line Maker: Sentence mixing across 32 characters + MP3/MP4/WAV
 - YTP Maker &amp; Video Editor: Multi-track timeline, PC import, pre-packed
   meme SFX/music/intro, vocal separator, on-the-spot line swapper &amp; FX
 - Lyric Replacer &amp; Music Video: Vocal/instrumental separator + manual
@@ -674,11 +678,14 @@
   speed &amp; melody matching + Impact meme caption music videos
 - Choicer Voicer: Singleplayer Mystery/Custom &amp; GitHub Pages Online P2P
   blind-surprise multiplayer with Signal Judges &amp; meme length limits
-- Custom Character Creator: Import video clips (recommended) or separate
-  audio + visuals, remove music, supply a word list (no timestamps!),
-  share via .zip, &amp; use everywhere except Online Multiplayer
 
-Included Characters (31 Voices):
+DLC / Extra Content Packs (.zip):
+- Import single-character or multi-character .mariotalk.zip packs via
+  File/Voice &rarr; Import Voice Pack / DLC (.zip)... (built with the
+  Mario Talk Python SDK). Saved locally and usable in Classic, YTP,
+  Lyric Replacer &amp; Singleplayer Choicer Voicer.
+
+Included Characters (32 Voices):
 - Hotel Mario: Mario (Recommended), Luigi (synced footage)
 - CD-i Zelda: Morshu, King Harkinian (synced footage), Link, Gwonam, Ganon
 - Sonic (AoStH): Dr. Robotnik, Scratch, Grounder, Coconuts (synced footage)
@@ -686,7 +693,7 @@ Included Characters (31 Voices):
 - Left 4 Dead 2: Coach, Nick
 - Portal 2: Cave Johnson, GLaDOS, Wheatley
 - Plants vs. Zombies: Dr. Zomboss (synced footage)
-- If Undertale Was Realistic: Papyrus (synced footage)
+- If Undertale Was Realistic: Papyrus, Sans (synced footage)
 - Team Fortress 2: Heavy, Soldier, Scout, Demoman, Engineer,
   Medic, Sniper, Spy (clean studio lines + Meet the Team frames)
 - Lexicon: 125,965-word offline CMUDict + NRL G2P rules
@@ -695,14 +702,36 @@ Inline Director Tags:
   [mario] [luigi] [morshu] [king] [link] [gwonam] [ganon]
   [robotnik]/[eggman] [scratch] [grounder] [coconuts]
   [gman] [breen] [kleiner] [barney] [grigori] [coach] [nick]
-  [cave] [glados] [wheatley] [zomboss] [papyrus] [heavy] [soldier] [scout]
-  [demoman] [engineer] [medic] [sniper] [spy] + custom [tag]s
+  [cave] [glados] [wheatley] [zomboss] [papyrus] [sans]
+  [heavy] [soldier] [scout] [demoman] [engineer] [medic] [sniper] [spy]
+  + imported DLC [tag]s
   [pause:0.5]         - Custom pause in seconds
   ALL CAPS / *word*   - Emphasis pitch &amp; punch boost
   /P R IH1 N S EH0 S/ - Manual ARPAbet phonemes</div>
       </div>
       <div class="qt-dialog-footer">
         <button class="win-btn" data-close="modal-about" type="button">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== DLC / EXTRA VOICE PACKS DIALOG ==================== -->
+  <div class="modal-backdrop" id="modal-dlc">
+    <div class="qt-dialog settings-dialog" style="max-width:560px">
+      <div class="qt-dialog-header">
+        <span>DLC / Extra Content Voice Packs (.zip)</span>
+        <button class="qt-close-x" data-close="modal-dlc" type="button">&times;</button>
+      </div>
+      <div class="qt-dialog-body about-body">
+        <p style="margin-top:0">Import single-character or multi-character <code>.mariotalk.zip</code> DLC packs created with the <b>Mario Talk Python SDK</b>. Installed packs save locally in your browser and work everywhere <b>except Online Multiplayer</b>.</p>
+        <div style="display:flex;gap:8px;align-items:center;margin:8px 0">
+          <button class="win-btn" id="btn-dlc-import" type="button">+ Import Voice Pack / DLC (.zip)...</button>
+          <button class="win-btn" id="btn-dlc-clear-all" type="button" style="display:none">Clear All DLC</button>
+        </div>
+        <div class="dlc-list" id="dlc-pack-list"></div>
+      </div>
+      <div class="qt-dialog-footer">
+        <button class="win-btn" data-close="modal-dlc" type="button">Close</button>
       </div>
     </div>
   </div>
@@ -731,15 +760,15 @@ Inline Director Tags:
   <script src="lib/lame.min.js"></script>
   <script src="lib/mp4-muxer.js"></script>
   <script src="lib/peerjs.min.js"></script>
-  <script src="js/g2p.js?v=5"></script>
-  <script src="js/synth.js?v=5"></script>
-  <script src="js/video_engine.js?v=5"></script>
-  <script src="js/exporter.js?v=5"></script>
-  <script src="js/audio_sep.js?v=5"></script>
-  <script src="js/app.js?v=5"></script>
-  <script src="js/mode_ytp.js?v=5"></script>
-  <script src="js/mode_lyrics.js?v=5"></script>
-  <script src="js/mode_choicer.js?v=5"></script>
-  <script src="js/mode_creator.js?v=5"></script>
+  <script src="js/g2p.js?v=6"></script>
+  <script src="js/synth.js?v=6"></script>
+  <script src="js/video_engine.js?v=6"></script>
+  <script src="js/exporter.js?v=6"></script>
+  <script src="js/audio_sep.js?v=6"></script>
+  <script src="js/app.js?v=6"></script>
+  <script src="js/mode_ytp.js?v=6"></script>
+  <script src="js/mode_lyrics.js?v=6"></script>
+  <script src="js/mode_choicer.js?v=6"></script>
+  <script src="js/dlc_packs.js?v=6"></script>
 </body>
 </html>

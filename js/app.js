@@ -31,6 +31,7 @@
     wheatley: { label: "Wheatley",          type: "pack", corpusUrl: "./assets/valve/wheatley_corpus.json" },
     zomboss:  { label: "Dr. Zomboss",       type: "pack", corpusUrl: "./assets/zomboss/corpus.json" },
     papyrus:  { label: "Papyrus (Realistic Undertale)", type: "pack", corpusUrl: "./assets/papyrus/corpus.json" },
+    sans:     { label: "Sans (Realistic Undertale)",    type: "pack", corpusUrl: "./assets/sans/corpus.json" },
     heavy:    { label: "Heavy",             type: "pack", corpusUrl: "./assets/tf2/heavy_corpus.json" },
     soldier:  { label: "Soldier",           type: "pack", corpusUrl: "./assets/tf2/soldier_corpus.json" },
     scout:    { label: "Scout",             type: "pack", corpusUrl: "./assets/tf2/scout_corpus.json" },
@@ -517,7 +518,7 @@
   document.addEventListener("keydown", async (e) => {
     if (e.key === "Escape") {
       closeAllMenus();
-      ["modal-settings", "modal-inspector", "modal-about", "modal-media"].forEach(closeModal);
+      ["modal-settings", "modal-inspector", "modal-about", "modal-media", "modal-dlc"].forEach(closeModal);
     }
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
@@ -929,12 +930,12 @@
     }
   });
 
-  // ---------- Multi-Mode Hub (Classic, YTP Maker, Lyric Replacer, Choicer Voicer, Character Creator) ----------
+  // ---------- Multi-Mode Hub (Classic, YTP Maker, Lyric Replacer, Choicer Voicer) ----------
   let activeMode = "classic";
   const modeControllers = new Map();
 
   function setMode(modeId) {
-    const valid = ["classic", "ytp", "lyrics", "choicer", "creator"];
+    const valid = ["classic", "ytp", "lyrics", "choicer"];
     if (!valid.includes(modeId)) modeId = "classic";
     if (activeMode === modeId) {
       closeAllMenus();
@@ -960,8 +961,7 @@
       classic: "Classic Line Maker",
       ytp: "YTP Maker & Editor",
       lyrics: "Lyric Replacer & MV",
-      choicer: "Choicer Voicer",
-      creator: "Custom Character Creator"
+      choicer: "Choicer Voicer"
     };
     if (badge) badge.textContent = modeId === "classic" ? "" : ("Mode: " + modeNames[modeId]);
     if (baseMediaReady) setStatus("");
@@ -975,12 +975,8 @@
   document.querySelectorAll("[data-mode]").forEach(btn => {
     btn.addEventListener("click", () => setMode(btn.getAttribute("data-mode")));
   });
-  const actOpenCreator = document.getElementById("act-open-creator");
-  if (actOpenCreator) {
-    actOpenCreator.addEventListener("click", () => setMode("creator"));
-  }
 
-  // ---------- Dynamic Custom Character Registry (Works Everywhere Except Online Multiplayer!) ----------
+  // ---------- Dynamic DLC / Imported Voice Pack Registry (Works Everywhere Except Online Multiplayer!) ----------
   function refreshCustomVoiceMenus() {
     // 1. Update top Voice dropdown menu
     const slot = document.getElementById("voice-menu-custom-slot");
@@ -988,11 +984,11 @@
       if (customVoices.size === 0) {
         slot.innerHTML = "";
       } else {
-        let html = `<div class="menu-sep"></div><div class="menu-group-label">Custom Characters (Local Only)</div>`;
+        let html = `<div class="menu-sep"></div><div class="menu-group-label">DLC / Extra Voice Packs (Local)</div>`;
         for (const cv of customVoices.values()) {
           html += `<button class="menu-item" data-voice="${escapeHtml(cv.id)}" type="button">` +
                   `<span class="check" data-vchk="${escapeHtml(cv.id)}"></span>` +
-                  `<span>${escapeHtml(cv.label)} (Custom)</span></button>`;
+                  `<span>${escapeHtml(cv.label)} (DLC)</span></button>`;
         }
         slot.innerHTML = html;
         slot.querySelectorAll("[data-voice]").forEach(btn => {
@@ -1011,12 +1007,12 @@
       if (oldGroup) oldGroup.remove();
       if (customVoices.size > 0) {
         const og = document.createElement("optgroup");
-        og.label = "Custom Characters (Local Only)";
+        og.label = "DLC / Extra Voice Packs (Local)";
         og.setAttribute("data-custom-group", "1");
         for (const cv of customVoices.values()) {
           const opt = document.createElement("option");
           opt.value = cv.id;
-          opt.textContent = `${cv.label} (Custom — ${cv.wordCount || 0} words)`;
+          opt.textContent = `${cv.label} (DLC — ${cv.wordCount || 0} words)`;
           og.appendChild(opt);
         }
         setVoiceSel.appendChild(og);
@@ -1030,16 +1026,16 @@
 
   function registerCustomVoice(spec) {
     if (!spec || !spec.id || !spec.pcm || !spec.tokens) {
-      throw new Error("Invalid custom voice payload");
+      throw new Error("Invalid DLC voice payload");
     }
     const id = spec.id;
     const label = String(spec.label || id).trim();
-    const tag = String(spec.tag || id.replace(/^custom_/, "")).toLowerCase().replace(/[^a-z0-9_]/g, "");
+    const tag = String(spec.tag || id.replace(/^(dlc_|custom_)/, "")).toLowerCase().replace(/[^a-z0-9_]/g, "");
 
-    // Dispose prior visual engine if overwriting an existing custom character
+    // Dispose prior visual engine if overwriting an existing DLC character
     visualManager.unregister(id);
 
-    VOICE_CATALOG[id] = { label, type: "custom", isCustom: true, tag };
+    VOICE_CATALOG[id] = { label, type: "dlc", isCustom: true, isDlc: true, tag };
     voicePacks.set(id, {
       id,
       pcm: spec.pcm,
@@ -1047,7 +1043,8 @@
       baseF0: spec.baseF0 || 160,
       utterances: spec.utterances || [],
       tokens: spec.tokens || [],
-      isCustom: true
+      isCustom: true,
+      isDlc: true
     });
 
     if (spec.visualKind === "images" && spec.imageEngine) {
@@ -1057,21 +1054,24 @@
     }
 
     if (window.MarioG2P && window.MarioG2P.SPEAKER_ALIASES) {
-      window.MarioG2P.SPEAKER_ALIASES[id.toLowerCase()] = id;
-      if (tag && !window.MarioG2P.SPEAKER_ALIASES[tag]) {
-        window.MarioG2P.SPEAKER_ALIASES[tag] = id;
-      }
+      const canClaimAlias = (k) => {
+        if (!k) return false;
+        const cur = window.MarioG2P.SPEAKER_ALIASES[k];
+        return !cur || (VOICE_CATALOG[cur] && VOICE_CATALOG[cur].isCustom);
+      };
+      if (canClaimAlias(id.toLowerCase())) window.MarioG2P.SPEAKER_ALIASES[id.toLowerCase()] = id;
+      if (canClaimAlias(tag)) window.MarioG2P.SPEAKER_ALIASES[tag] = id;
       const labelKey = label.toLowerCase().replace(/[^a-z0-9]/g, "");
-      if (labelKey && !window.MarioG2P.SPEAKER_ALIASES[labelKey]) {
-        window.MarioG2P.SPEAKER_ALIASES[labelKey] = id;
-      }
+      if (canClaimAlias(labelKey)) window.MarioG2P.SPEAKER_ALIASES[labelKey] = id;
     }
 
     customVoices.set(id, {
       id,
       label,
+      group: spec.group || "DLC Voice Packs",
       tag,
       isCustom: true,
+      isDlc: true,
       wordCount: spec.wordCount || 0,
       tokenCount: (spec.tokens || []).length,
       visualKind: spec.visualKind || "video",
@@ -1101,7 +1101,7 @@
     }
     refreshCustomVoiceMenus();
     if (activeMode === "classic" && !isPlaying) renderIdleFrame();
-    setStatus(`Removed custom character "${info.label}".`);
+    setStatus(`Removed DLC voice "${info.label}".`);
   }
 
   async function ensureVoicesForScript(text, defaultVoice, allowTags = true) {
@@ -1140,12 +1140,12 @@
       { label: "Left 4 Dead 2", ids: ["coach", "nick"] },
       { label: "Portal 2", ids: ["cave", "glados", "wheatley"] },
       { label: "Plants vs. Zombies", ids: ["zomboss"] },
-      { label: "If Undertale Was Realistic", ids: ["papyrus"] },
+      { label: "If Undertale Was Realistic", ids: ["papyrus", "sans"] },
       { label: "Team Fortress 2", ids: ["heavy", "soldier", "scout", "demoman", "engineer", "medic", "sniper", "spy"] }
     ];
     if (includeCustom && customVoices.size > 0) {
       groups.unshift({
-        label: "Custom Characters",
+        label: "DLC / Extra Voice Packs",
         ids: Array.from(customVoices.keys())
       });
     }
@@ -1153,7 +1153,7 @@
       `<optgroup label="${escapeHtml(g.label)}">` +
       g.ids.map(id => {
         const lbl = VOICE_CATALOG[id]?.label || id;
-        const suffix = VOICE_CATALOG[id]?.isCustom ? " (Custom)" : "";
+        const suffix = VOICE_CATALOG[id]?.isCustom ? " (DLC)" : "";
         return `<option value="${escapeHtml(id)}"${id === selectedId ? " selected" : ""}>${escapeHtml(lbl + suffix)}</option>`;
       }).join("") +
       `</optgroup>`
@@ -1195,6 +1195,7 @@
     setStatus,
     setMode,
     getMode: () => activeMode,
+    closeAllMenus,
     registerModeController: (id, ctrl) => { modeControllers.set(id, ctrl); },
     showExportProgress,
     updateExportProgress,
@@ -1210,7 +1211,7 @@
   try {
     const qp = new URLSearchParams(window.location.search);
     const m = qp.get("mode");
-    if (m && ["classic", "ytp", "lyrics", "choicer", "creator"].includes(m)) {
+    if (m && ["classic", "ytp", "lyrics", "choicer"].includes(m)) {
       setTimeout(() => setMode(m), 50);
     }
   } catch (_) {}

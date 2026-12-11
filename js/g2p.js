@@ -122,7 +122,11 @@
     "undyne": "AH0 N D AY1 N",
     "bonerific": "B OW1 N ER0 IH2 F IH0 K",
     "undertale": "AH1 N D ER0 T EY2 L",
-    "sans": "S AE1 N Z"
+    "sans": "S AE1 N Z",
+    "shat": "SH AE1 T",
+    "meself": "M IY0 S EH1 L F",
+    "whoopee": "W UH1 P IY0",
+    "lampshade": "L AE1 M P SH EY2 D"
   };
 
   function lookupExact(word) {
@@ -544,6 +548,7 @@
     "glados": "glados", "wheatley": "wheatley",
     "zomboss": "zomboss", "drzomboss": "zomboss", "edgar": "zomboss",
     "papyrus": "papyrus", "pap": "papyrus",
+    "sans": "sans",
     "heavy": "heavy", "hwguy": "heavy",
     "soldier": "soldier", "scout": "scout",
     "demoman": "demoman", "demo": "demoman",
