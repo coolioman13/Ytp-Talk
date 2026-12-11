@@ -132,7 +132,15 @@
       pcm = new Float32Array(L.length);
       for (let i = 0; i < L.length; i++) pcm[i] = 0.5 * (L[i] + R[i]);
     }
-    return { pcm, sampleRate: decoded.sampleRate };
+    return { pcm, sampleRate: decoded.sampleRate, audioBuffer: decoded };
+  }
+
+  async function decodeStereoAudioArrayBuffer(ab) {
+    const ac = ensureAudioContext();
+    const decoded = await ac.decodeAudioData(ab.slice(0));
+    const L = new Float32Array(decoded.getChannelData(0));
+    const R = decoded.numberOfChannels >= 2 ? new Float32Array(decoded.getChannelData(1)) : new Float32Array(L);
+    return { left: L, right: R, sampleRate: decoded.sampleRate, duration: decoded.duration, audioBuffer: decoded };
   }
 
   // ---------- Built-in Hotel Mario Startup Load ----------
@@ -187,6 +195,7 @@
     setStatus("");
     console.log(`Mario Talk ready! Hotel Mario video: ${info.mode} (${info.uniqueFrames} unique frames)`);
     renderIdleFrame();
+    window.dispatchEvent(new CustomEvent("mariotalk:baseready"));
   }
 
   // ---------- Lazy Multi-Character Voice Pack Loader (Morshu + All 8 TF2 Mercenaries) ----------
@@ -771,6 +780,13 @@
   // ---------- Export Actions (MP3, MP4, WAV) ----------
   async function handleExport(kind) {
     closeAllMenus();
+    if (activeMode !== "classic") {
+      const ctrl = modeControllers.get(activeMode);
+      if (ctrl && typeof ctrl.onExport === "function") {
+        ctrl.onExport(kind);
+        return;
+      }
+    }
     if (!baseMediaReady) { openModal("modal-media"); return; }
     const text = dialogueInput.value.trim();
     if (!text) { alert("Please type some dialogue first!"); return; }
@@ -910,7 +926,143 @@
     }
   });
 
+  // ---------- Multi-Mode Hub (Classic, YTP Maker, Lyric Replacer, Choicer Voicer) ----------
+  let activeMode = "classic";
+  const modeControllers = new Map();
+
+  function setMode(modeId) {
+    const valid = ["classic", "ytp", "lyrics", "choicer"];
+    if (!valid.includes(modeId)) modeId = "classic";
+    if (activeMode === modeId) {
+      closeAllMenus();
+      return;
+    }
+    // Pause playback in outgoing mode
+    if (activeMode === "classic") {
+      stopPlayback(false);
+    } else {
+      const prevCtrl = modeControllers.get(activeMode);
+      if (prevCtrl && typeof prevCtrl.onDeactivate === "function") prevCtrl.onDeactivate();
+    }
+
+    activeMode = modeId;
+    document.querySelectorAll(".mode-view").forEach(el => {
+      el.classList.toggle("active", el.id === "mode-" + modeId);
+    });
+    document.querySelectorAll("[data-mchk]").forEach(el => {
+      el.innerHTML = el.getAttribute("data-mchk") === modeId ? "&#9679;" : "";
+    });
+    const badge = document.getElementById("mode-badge");
+    const modeNames = {
+      classic: "Classic Line Maker",
+      ytp: "YTP Maker & Editor",
+      lyrics: "Lyric Replacer & MV",
+      choicer: "Choicer Voicer"
+    };
+    if (badge) badge.textContent = modeId === "classic" ? "" : ("Mode: " + modeNames[modeId]);
+    if (baseMediaReady) setStatus("");
+    closeAllMenus();
+
+    const nextCtrl = modeControllers.get(modeId);
+    if (nextCtrl && typeof nextCtrl.onActivate === "function") nextCtrl.onActivate();
+    else if (modeId === "classic") renderIdleFrame();
+  }
+
+  document.querySelectorAll("[data-mode]").forEach(btn => {
+    btn.addEventListener("click", () => setMode(btn.getAttribute("data-mode")));
+  });
+
+  async function ensureVoicesForScript(text, defaultVoice, allowTags = true) {
+    const req = window.MarioG2P.getRequiredSpeakers(text, defaultVoice || settings.voice, allowTags);
+    for (const spk of req) {
+      if (spk === "mario" || spk === "luigi") continue;
+      const ok = await ensureVoiceLoaded(spk);
+      if (!ok) return false;
+    }
+    if ((req.includes("mario") || req.includes("luigi")) && !baseMediaReady) {
+      // Wait briefly if Hotel Mario is still decoding
+      for (let i = 0; i < 40 && !baseMediaReady; i++) {
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }
+    return true;
+  }
+
+  async function synthesizeLine(text, voiceId, overrideSettings = null) {
+    const v = VOICE_CATALOG[voiceId] ? voiceId : settings.voice;
+    const allowTags = overrideSettings && typeof overrideSettings.allowSpeakerTags === "boolean"
+      ? overrideSettings.allowSpeakerTags : true;
+    const ok = await ensureVoicesForScript(text, v, allowTags);
+    if (!ok) throw new Error("Failed to load required character voice.");
+    const merged = { ...settings, ...(overrideSettings || {}), voice: v, allowSpeakerTags: allowTags };
+    return window.MarioSynth.synthesize(text, voicePacks, masterSampleRate, merged, null);
+  }
+
+  function buildVoiceSelectOptionsHtml(selectedId = "mario") {
+    const groups = [
+      { label: "Hotel Mario", ids: ["mario", "luigi"] },
+      { label: "CD-i Zelda", ids: ["morshu", "king", "link", "gwonam", "ganon"] },
+      { label: "Sonic (AoStH)", ids: ["robotnik", "scratch", "grounder", "coconuts"] },
+      { label: "Half-Life 2", ids: ["gman", "breen", "kleiner", "barney", "grigori"] },
+      { label: "Left 4 Dead 2", ids: ["coach", "nick"] },
+      { label: "Portal 2", ids: ["cave", "glados", "wheatley"] },
+      { label: "Plants vs. Zombies", ids: ["zomboss"] },
+      { label: "Team Fortress 2", ids: ["heavy", "soldier", "scout", "demoman", "engineer", "medic", "sniper", "spy"] }
+    ];
+    return groups.map(g =>
+      `<optgroup label="${g.label}">` +
+      g.ids.map(id => `<option value="${id}"${id === selectedId ? " selected" : ""}>${VOICE_CATALOG[id]?.label || id}</option>`).join("") +
+      `</optgroup>`
+    ).join("");
+  }
+
+  function showExportProgress(title, status, frac = 0) {
+    document.getElementById("export-title").textContent = title || "Exporting...";
+    document.getElementById("export-status").textContent = status || "Working...";
+    document.getElementById("export-fill").style.width = Math.round((frac || 0) * 100) + "%";
+    openModal("modal-export");
+  }
+  function updateExportProgress(frac, status) {
+    document.getElementById("export-fill").style.width = Math.round(Math.max(0, Math.min(1, frac || 0)) * 100) + "%";
+    if (status) document.getElementById("export-status").textContent = status;
+  }
+  function hideExportProgress() {
+    closeModal("modal-export");
+  }
+
+  window.MarioApp = {
+    VOICE_CATALOG,
+    voicePacks,
+    visualManager,
+    masterSampleRate,
+    getSettings: () => ({ ...settings }),
+    ensureAudioContext,
+    decodeAudioArrayBuffer,
+    decodeStereoAudioArrayBuffer,
+    ensureVoiceLoaded,
+    ensureVoicesForScript,
+    synthesizeLine,
+    buildVoiceSelectOptionsHtml,
+    setStatus,
+    setMode,
+    getMode: () => activeMode,
+    registerModeController: (id, ctrl) => { modeControllers.set(id, ctrl); },
+    showExportProgress,
+    updateExportProgress,
+    hideExportProgress,
+    isBaseReady: () => baseMediaReady
+  };
+
   // ---------- Boot ----------
   syncSettingsUI();
   initHotelMarioAuto();
+
+  // Support direct invite/deep-link query params (e.g., ?mode=choicer&room=MT-1234 on GitHub Pages!)
+  try {
+    const qp = new URLSearchParams(window.location.search);
+    const m = qp.get("mode");
+    if (m && ["classic", "ytp", "lyrics", "choicer"].includes(m)) {
+      setTimeout(() => setMode(m), 50);
+    }
+  } catch (_) {}
 })();

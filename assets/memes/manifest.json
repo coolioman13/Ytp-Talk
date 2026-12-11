@@ -1,0 +1,120 @@
+{
+  "sfx": [
+    {
+      "id": "angry_newspaper_zombie_pvz",
+      "label": "Angry Newspaper Zombie Pvz",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/angry_newspaper_zombie_pvz.mp3",
+      "duration": 1.18,
+      "sizeKB": 18
+    },
+    {
+      "id": "bruh_meme_sound_effect_fkwbeqi",
+      "label": "Bruh Meme Sound Effect",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/bruh_meme_sound_effect_fkwbeqi.mp3",
+      "duration": 0.82,
+      "sizeKB": 13
+    },
+    {
+      "id": "gameover_smb1",
+      "label": "Gameover Smb1",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/gameover_smb1.mp3",
+      "duration": 9.82,
+      "sizeKB": 278
+    },
+    {
+      "id": "maltigi_scream",
+      "label": "Maltigi Scream",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/maltigi_scream.mp3",
+      "duration": 3.61,
+      "sizeKB": 65
+    },
+    {
+      "id": "plants_vs_zombies_groan_5",
+      "label": "Plants Vs Zombies Groan 5",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/plants_vs_zombies_groan_5.mp3",
+      "duration": 1.54,
+      "sizeKB": 12
+    },
+    {
+      "id": "pvz_zombie_crunch_eat",
+      "label": "Pvz Zombie Crunch Eat",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/pvz_zombie_crunch_eat.mp3",
+      "duration": 1.19,
+      "sizeKB": 46
+    },
+    {
+      "id": "pvz_evil_laugh",
+      "label": "Pvz Evil Laugh",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/pvz_evil_laugh.mp3",
+      "duration": 3.62,
+      "sizeKB": 56
+    },
+    {
+      "id": "sm64_mario_yahoo_online_audio_converter",
+      "label": "Sm64 Mario Yahoo",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/sm64_mario_yahoo_online_audio_converter.mp3",
+      "duration": 0.95,
+      "sizeKB": 15
+    },
+    {
+      "id": "soldier_saying_painis",
+      "label": "Soldier Saying Painis",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/soldier_saying_painis.mp3",
+      "duration": 0.65,
+      "sizeKB": 5
+    },
+    {
+      "id": "soldier_laughevil02_1",
+      "label": "Soldier Laughevil02",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/soldier_laughevil02_1.mp3",
+      "duration": 1.75,
+      "sizeKB": 14
+    },
+    {
+      "id": "stalker_scream",
+      "label": "Stalker Scream",
+      "category": "sfx",
+      "url": "./assets/memes/sfx/stalker_scream.mp3",
+      "duration": 1.17,
+      "sizeKB": 28
+    }
+  ],
+  "music": [
+    {
+      "id": "aosth_music_dr_ivo_robotnik_theme",
+      "label": "Aosth Music Dr.Ivo Robotnik Theme",
+      "category": "music",
+      "url": "./assets/memes/music/aosth_music_dr_ivo_robotnik_theme.mp3",
+      "duration": 48.13,
+      "sizeKB": 1129
+    },
+    {
+      "id": "coolio_gangsta_s_paradise_feat_l_v_officia",
+      "label": "Coolio Gangsta'S Paradise (Feat. L.V.)",
+      "category": "music",
+      "url": "./assets/memes/music/coolio_gangsta_s_paradise_feat_l_v_officia.mp3",
+      "duration": 256.19,
+      "sizeKB": 10010
+    }
+  ],
+  "intros": [
+    {
+      "id": "ytp_intro",
+      "label": "Ytp Intro",
+      "category": "intros",
+      "url": "./assets/memes/intros/ytp_intro.mp4",
+      "duration": 6.48,
+      "sizeKB": 451
+    }
+  ]
+}

@@ -343,10 +343,179 @@
     return { blob, filename };
   }
 
+  // ---------- 4. Stereo / Custom MP3 & Custom-Canvas MP4 Exporters (For YTP, Lyrics, Choicer) ----------
+  async function encodePcmToMp3Blob(pcmLeft, pcmRight, sampleRate, bitrateKbps, onProgress) {
+    if (!global.lamejs || !global.lamejs.Mp3Encoder) {
+      throw new Error("MP3 encoder (lamejs) is not loaded.");
+    }
+    const isStereo = !!pcmRight && pcmRight.length === pcmLeft.length;
+    const ch = isStereo ? 2 : 1;
+    const encoder = new global.lamejs.Mp3Encoder(ch, sampleRate, bitrateKbps || 192);
+    const l16 = floatToInt16(pcmLeft);
+    const r16 = isStereo ? floatToInt16(pcmRight) : null;
+    const mp3Chunks = [];
+    const blockSize = 1152;
+    const total = l16.length;
+    let cnt = 0;
+    for (let i = 0; i < total; i += blockSize) {
+      const end = Math.min(total, i + blockSize);
+      const enc = isStereo
+        ? encoder.encodeBuffer(l16.subarray(i, end), r16.subarray(i, end))
+        : encoder.encodeBuffer(l16.subarray(i, end));
+      if (enc.length > 0) mp3Chunks.push(new Uint8Array(enc));
+      cnt++;
+      if (cnt % 64 === 0) {
+        if (onProgress) onProgress(Math.min(0.96, i / total), "Encoding MP3...");
+        await new Promise(r => setTimeout(r, 0));
+      }
+    }
+    const flushed = encoder.flush();
+    if (flushed.length > 0) mp3Chunks.push(new Uint8Array(flushed));
+    if (onProgress) onProgress(1.0, "Finalizing MP3...");
+    return new Blob(mp3Chunks, { type: "audio/mpeg" });
+  }
+
+  async function exportStereoMP3(pcmLeft, pcmRight, sampleRate, bitrateKbps, filename, onProgress) {
+    const blob = await encodePcmToMp3Blob(pcmLeft, pcmRight, sampleRate, bitrateKbps || 192, onProgress);
+    const outName = filename || "mario_talk_export.mp3";
+    triggerDownload(blob, outName);
+    return { blob, filename: outName };
+  }
+
+  async function exportCustomMP4(opts) {
+    const width = opts.width || 480;
+    const height = opts.height || 360;
+    const fps = opts.fps || 30;
+    const duration = Math.max(0.2, opts.duration || 1.0);
+    const sampleRate = opts.sampleRate || 44100;
+    const pcmL = opts.pcmLeft;
+    const pcmR = opts.pcmRight || pcmL;
+    const renderFrame = opts.renderFrame;
+    const filename = opts.filename || "mario_talk_video.mp4";
+    const onProgress = opts.onProgress || null;
+    const vBitrate = Math.round((opts.bitrateMbps || 2.5) * 1_000_000);
+
+    const canWebCodecs = typeof VideoEncoder !== "undefined" &&
+                         typeof AudioEncoder !== "undefined" &&
+                         typeof VideoFrame !== "undefined" &&
+                         typeof AudioData !== "undefined" &&
+                         typeof global.Mp4Muxer !== "undefined";
+
+    if (!canWebCodecs) {
+      throw new Error("WebCodecs MP4 export requires a modern Chromium/Chrome/Edge browser.");
+    }
+
+    const vCfg = await pickVideoCodecConfig(width, height, fps, vBitrate);
+    const aCfg = await pickAudioCodecConfig(sampleRate);
+
+    const muxer = new global.Mp4Muxer.Muxer({
+      target: new global.Mp4Muxer.ArrayBufferTarget(),
+      video: { codec: "avc", width, height },
+      audio: {
+        codec: aCfg.muxCodec,
+        numberOfChannels: aCfg.numberOfChannels,
+        sampleRate: aCfg.sampleRate
+      },
+      fastStart: "in-memory"
+    });
+
+    let encErr = null;
+    const videoEncoder = new VideoEncoder({
+      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+      error: (e) => { encErr = e; }
+    });
+    videoEncoder.configure(vCfg);
+
+    const audioEncoder = new AudioEncoder({
+      output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+      error: (e) => { encErr = e; }
+    });
+    audioEncoder.configure({
+      codec: aCfg.codec,
+      numberOfChannels: aCfg.numberOfChannels,
+      sampleRate: aCfg.sampleRate,
+      bitrate: aCfg.bitrate
+    });
+
+    // 1. Encode Stereo/Mono Audio Track
+    if (onProgress) onProgress(0.05, "Encoding MP4 audio track...");
+    const resL = resampleMonoLinear(pcmL, sampleRate, aCfg.sampleRate);
+    const resR = pcmR === pcmL ? resL : resampleMonoLinear(pcmR, sampleRate, aCfg.sampleRate);
+    const chunkFrames = 4096;
+    const totalSamples = resL.length;
+    for (let off = 0; off < totalSamples; off += chunkFrames) {
+      if (encErr) throw encErr;
+      const len = Math.min(chunkFrames, totalSamples - off);
+      let planar;
+      if (aCfg.numberOfChannels === 2) {
+        planar = new Float32Array(len * 2);
+        planar.set(resL.subarray(off, off + len), 0);
+        planar.set(resR.subarray(off, off + len), len);
+      } else {
+        planar = new Float32Array(len);
+        for (let i = 0; i < len; i++) planar[i] = 0.5 * (resL[off + i] + resR[off + i]);
+      }
+      const ad = new AudioData({
+        format: "f32-planar",
+        sampleRate: aCfg.sampleRate,
+        numberOfFrames: len,
+        numberOfChannels: aCfg.numberOfChannels,
+        timestamp: Math.round((off / aCfg.sampleRate) * 1_000_000),
+        data: planar
+      });
+      audioEncoder.encode(ad);
+      ad.close();
+      if (audioEncoder.encodeQueueSize > 12) await new Promise(r => setTimeout(r, 0));
+    }
+
+    // 2. Render & Encode Video Frames
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    const totalFrames = Math.max(1, Math.ceil(duration * fps));
+    const frameDurUs = Math.round(1_000_000 / fps);
+
+    for (let fi = 0; fi < totalFrames; fi++) {
+      if (encErr) throw encErr;
+      const t = fi / fps;
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, width, height);
+      await renderFrame(ctx, width, height, t);
+      const vf = new VideoFrame(canvas, {
+        timestamp: Math.round(t * 1_000_000),
+        duration: frameDurUs
+      });
+      videoEncoder.encode(vf, { keyFrame: fi % fps === 0 });
+      vf.close();
+      if (videoEncoder.encodeQueueSize > 10 || fi % 8 === 0) {
+        if (onProgress) onProgress(0.14 + 0.80 * (fi / totalFrames), `Rendering MP4 frame ${fi + 1} / ${totalFrames}...`);
+        await new Promise(r => setTimeout(r, 0));
+      }
+    }
+
+    if (onProgress) onProgress(0.96, "Finalizing MP4...");
+    await videoEncoder.flush();
+    await audioEncoder.flush();
+    videoEncoder.close();
+    audioEncoder.close();
+    if (encErr) throw encErr;
+
+    muxer.finalize();
+    const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
+    triggerDownload(blob, filename);
+    if (onProgress) onProgress(1.0, "Done!");
+    return { blob, filename };
+  }
+
   global.MarioExporter = {
     exportWAV,
     exportMP3,
     exportMP4,
-    makeFilename
+    encodePcmToMp3Blob,
+    exportStereoMP3,
+    exportCustomMP4,
+    makeFilename,
+    triggerDownload
   };
 })(window);

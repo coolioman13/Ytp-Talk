@@ -52,6 +52,26 @@
         </div>
       </div>
 
+      <div class="menu-root" data-menu="modes">
+        <button class="menu-trigger" type="button">Modes</button>
+        <div class="menu-dropdown">
+          <div class="menu-group-label">Mario Talk Modes</div>
+          <button class="menu-item" data-mode="classic" type="button">
+            <span class="check" data-mchk="classic">&#9679;</span><span>Classic Line Maker</span>
+          </button>
+          <div class="menu-sep"></div>
+          <button class="menu-item" data-mode="ytp" type="button">
+            <span class="check" data-mchk="ytp"></span><span>YTP Maker &amp; Video Editor</span>
+          </button>
+          <button class="menu-item" data-mode="lyrics" type="button">
+            <span class="check" data-mchk="lyrics"></span><span>Lyric Replacer &amp; Music Video</span>
+          </button>
+          <button class="menu-item" data-mode="choicer" type="button">
+            <span class="check" data-mchk="choicer"></span><span>Choicer Voicer (Single / Online MP)</span>
+          </button>
+        </div>
+      </div>
+
       <div class="menu-root" data-menu="voice">
         <button class="menu-trigger" type="button">Voice</button>
         <div class="menu-dropdown">
@@ -175,29 +195,42 @@
         <button class="menu-trigger" id="act-open-about" type="button">About</button>
       </div>
 
+      <div class="mode-badge" id="mode-badge"></div>
       <div class="menu-status" id="menu-status"></div>
     </div>
 
-    <!-- Center Synced Video Canvas -->
-    <div class="stage-area" id="stage-area">
-      <canvas id="viewport" width="480" height="360"></canvas>
+    <!-- MODE 1: Classic Line Maker (Default) -->
+    <div id="mode-classic" class="mode-view active">
+      <!-- Center Synced Video Canvas -->
+      <div class="stage-area" id="stage-area">
+        <canvas id="viewport" width="480" height="360"></canvas>
+      </div>
+
+      <!-- Optional Phoneme Strip (hidden by default) -->
+      <div class="phoneme-bar" id="phoneme-bar"></div>
+
+      <!-- Simple Dialogue Textbox -->
+      <div class="textbox-wrap">
+        <textarea id="dialogue-input" spellcheck="false">Nice of the princess to invite us over for a picnic, eh Luigi? Welcome to Mario Talk!</textarea>
+      </div>
+
+      <!-- Simple Bottom Playback Bar -->
+      <div class="controls-bar">
+        <button class="win-btn" id="btn-load" type="button">Load</button>
+        <button class="win-btn" id="btn-play" type="button" disabled>Play</button>
+        <input type="range" id="seek-slider" min="0" max="1" step="0.001" value="0" disabled>
+        <span class="time-readout" id="time-readout">0.00 / 0.00</span>
+      </div>
     </div>
 
-    <!-- Optional Phoneme Strip (hidden by default) -->
-    <div class="phoneme-bar" id="phoneme-bar"></div>
+    <!-- MODE 2: YTP Maker & Video Editor -->
+    <div id="mode-ytp" class="mode-view"></div>
 
-    <!-- Simple Dialogue Textbox -->
-    <div class="textbox-wrap">
-      <textarea id="dialogue-input" spellcheck="false">Nice of the princess to invite us over for a picnic, eh Luigi? Welcome to Mario Talk!</textarea>
-    </div>
+    <!-- MODE 3: Lyric Replacer & Music Video Maker -->
+    <div id="mode-lyrics" class="mode-view"></div>
 
-    <!-- Simple Bottom Playback Bar -->
-    <div class="controls-bar">
-      <button class="win-btn" id="btn-load" type="button">Load</button>
-      <button class="win-btn" id="btn-play" type="button" disabled>Play</button>
-      <input type="range" id="seek-slider" min="0" max="1" step="0.001" value="0" disabled>
-      <span class="time-readout" id="time-readout">0.00 / 0.00</span>
-    </div>
+    <!-- MODE 4: Choicer Voicer (Singleplayer & GitHub Pages Online Multiplayer) -->
+    <div id="mode-choicer" class="mode-view"></div>
   </div>
 
   <!-- Hidden file inputs -->
@@ -611,9 +644,19 @@
         <button class="qt-close-x" data-close="modal-about" type="button">&times;</button>
       </div>
       <div class="qt-dialog-body about-body">
-        <p><b>Mario Talk</b> — Hotel Mario Sentence Mixing Synthesizer (HTML5)</p>
-        <p>Inspired by MorshuTalk, upgraded with Viterbi multi-scale unit selection (whole words, syllables, diphones, and phonemes), WSOLA pitch/duration matching, natural sentence prosody, synced Hotel Mario footage, and direct client-side MP3/MP4 export.</p>
-        <div class="about-box">Included Characters (30 Voices):
+        <p><b>Mario Talk</b> — Hotel Mario Sentence Mixing &amp; YTP Studio (HTML5)</p>
+        <p>Inspired by MorshuTalk, upgraded with Viterbi multi-scale unit selection, WSOLA pitch/duration matching, synced character footage, direct client-side MP3/MP4 export, and 4 built-in studio modes (100% static &amp; GitHub Pages ready).</p>
+        <div class="about-box">Modes (Top Menu &rarr; Modes):
+- Classic Line Maker: Sentence mixing across 30 characters + MP3/MP4/WAV
+- YTP Maker &amp; Video Editor: Multi-track timeline, PC import, pre-packed
+  meme SFX/music/intro, vocal separator, on-the-spot line swapper &amp; FX
+- Lyric Replacer &amp; Music Video: Vocal/instrumental separator + manual
+  stems (vocalremover.org/next supported), LRCLIB/Paste/AI lyrics,
+  speed &amp; melody matching + Impact meme caption music videos
+- Choicer Voicer: Singleplayer Mystery/Custom &amp; GitHub Pages Online P2P
+  blind-surprise multiplayer with Signal Judges &amp; meme length limits
+
+Included Characters (30 Voices):
 - Hotel Mario: Mario (Recommended), Luigi (synced footage)
 - CD-i Zelda: Morshu, King Harkinian (synced footage), Link, Gwonam, Ganon
 - Sonic (AoStH): Dr. Robotnik, Scratch, Grounder, Coconuts (synced footage)
@@ -664,10 +707,15 @@ Inline Director Tags:
   <script src="lib/corpus.js"></script>
   <script src="lib/lame.min.js"></script>
   <script src="lib/mp4-muxer.js"></script>
+  <script src="lib/peerjs.min.js"></script>
   <script src="js/g2p.js"></script>
   <script src="js/synth.js"></script>
   <script src="js/video_engine.js"></script>
   <script src="js/exporter.js"></script>
+  <script src="js/audio_sep.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/mode_ytp.js"></script>
+  <script src="js/mode_lyrics.js"></script>
+  <script src="js/mode_choicer.js"></script>
 </body>
 </html>
