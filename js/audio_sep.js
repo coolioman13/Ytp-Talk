@@ -473,9 +473,36 @@
     if (lrcHits.length >= 2) {
       lrcHits.sort((a, b) => a.start - b.start);
       for (let i = 0; i < lrcHits.length; i++) {
-        const nextT = (i + 1 < lrcHits.length) ? lrcHits[i + 1].start : Math.min(totalDur || (lrcHits[i].start + 4.5), lrcHits[i].start + 4.8);
-        const estDur = Math.max(0.7, Math.min(nextT - lrcHits[i].start - 0.08, Math.max(1.4, lrcHits[i].text.split(/\s+/).length * 0.48)));
-        lrcHits[i].end = +(lrcHits[i].start + Math.max(0.5, Math.min(nextT - lrcHits[i].start - 0.05, estDur))).toFixed(2);
+        const curStart = lrcHits[i].start;
+        const nextT = (i + 1 < lrcHits.length)
+          ? lrcHits[i + 1].start
+          : Math.min(totalDur || (curStart + 7.5), curStart + 8.0);
+        const avail = Math.max(0.55, nextT - curStart - 0.05);
+
+        // If vocal phrases were detected from the real song vocals, snap each LRC line's end
+        // directly to the actual sung vocal activity inside [curStart, nextT - 0.04]!
+        let chosenEnd = 0;
+        if (vocalPhrases && vocalPhrases.length > 0) {
+          let lastOverlapEnd = 0;
+          for (const p of vocalPhrases) {
+            if (p.end <= curStart + 0.06) continue;
+            if (p.start >= nextT - 0.04) break;
+            // Ignore a phrase that starts only after a big instrumental gap (>1.5s) from previous vocal
+            if (lastOverlapEnd > 0 && p.start - lastOverlapEnd > 1.5) break;
+            const clippedEnd = Math.min(p.end, nextT - 0.04);
+            if (clippedEnd > lastOverlapEnd) lastOverlapEnd = clippedEnd;
+          }
+          if (lastOverlapEnd > curStart + 0.45) {
+            chosenEnd = lastOverlapEnd;
+          }
+        }
+        if (!chosenEnd) {
+          // Generous singing window: keep full LRC slot up to next line (capped only on long instrumental breaks >7.5s)
+          const words = Math.max(1, lrcHits[i].text.split(/\s+/).length);
+          const maxSingSlot = Math.min(9.5, Math.max(4.5, words * 0.95));
+          chosenEnd = curStart + Math.min(avail, maxSingSlot);
+        }
+        lrcHits[i].end = +Math.max(curStart + 0.45, chosenEnd).toFixed(2);
       }
       return lrcHits;
     }

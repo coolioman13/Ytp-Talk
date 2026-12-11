@@ -330,19 +330,38 @@
     return out;
   }
 
+  function wsolaStretch(sig, scale, sr) {
+    const n = sig.length;
+    if (n < 256 || !isFinite(scale) || Math.abs(scale - 1.0) < 0.02) return sig.slice();
+    const clamped = Math.max(0.32, Math.min(4.5, scale));
+    let steps = 1;
+    if (clamped > 1.65) steps = Math.min(4, Math.ceil(Math.log(clamped) / Math.log(1.6)));
+    else if (clamped < 0.62) steps = Math.min(3, Math.ceil(Math.log(1 / clamped) / Math.log(1.6)));
+    const stepScale = Math.pow(clamped, 1 / steps);
+    let cur = sig;
+    for (let i = 0; i < steps; i++) {
+      cur = wsola(cur, stepScale, sr);
+    }
+    return cur;
+  }
+
   function processUnitAudio(sig, pitchRatio, desiredSec, isVoiced, settings, sr) {
     const pr = Math.max(0.62, Math.min(1.58, pitchRatio));
     const durSec = sig.length / sr;
-    const maxStretch = durSec < 0.095 ? 1.38 : 1.85;
+    const maxStretch = settings.singingMode
+      ? (isVoiced ? 3.8 : 1.38)
+      : (durSec < 0.095 ? 1.38 : 1.85);
+    const minStretch = settings.singingMode ? 0.40 : 0.48;
+    const stretchFn = settings.singingMode ? wsolaStretch : wsola;
     if (settings.pitchMode === "resample") {
       return resample(sig, isVoiced ? pr : 1.0, isVoiced ? settings.vibratoAmount : 0, sr);
     }
     if (isVoiced && (Math.abs(pr - 1.0) > 0.02 || settings.vibratoAmount > 0.01)) {
-      const wsScale = Math.max(0.52, Math.min(maxStretch, (desiredSec / Math.max(0.02, durSec)) * pr));
-      return resample(wsola(sig, wsScale, sr), pr, settings.vibratoAmount, sr);
+      const wsScale = Math.max(minStretch, Math.min(maxStretch, (desiredSec / Math.max(0.02, durSec)) * pr));
+      return resample(stretchFn(sig, wsScale, sr), pr, settings.vibratoAmount, sr);
     }
-    const sc = Math.max(0.48, Math.min(maxStretch, desiredSec / Math.max(0.015, durSec)));
-    if (Math.abs(sc - 1.0) > 0.09) return wsola(sig, sc, sr);
+    const sc = Math.max(minStretch, Math.min(maxStretch, desiredSec / Math.max(0.015, durSec)));
+    if (Math.abs(sc - 1.0) > (settings.singingMode ? 0.035 : 0.09)) return stretchFn(sig, sc, sr);
     return sig.slice();
   }
 
@@ -815,9 +834,24 @@
         if (s.manualPitch) pr *= Math.pow(2, s.manualPitch / 12);
 
         const srcDur = rawSeg.length / sampleRate;
-        const baseBlend = s.phs.length >= 3 ? 0.24 : (s.phs.length === 2 ? 0.56 : 0.82);
-        const durWeight = baseBlend * settings.durationNorm;
-        let desiredSec = srcDur * (1 - durWeight) + s.tdur * durWeight;
+        const hasVowel = s.phs.some(p => VOWELS.has(p));
+        let desiredSec;
+        if (settings.singingMode) {
+          // Singing tempo engine: obeys speed directly and puts slowdowns into sung vowels while keeping consonants crisp!
+          const tempoScale = 1.0 / Math.max(0.22, Math.min(2.8, settings.speed || 1.0));
+          if (tempoScale > 1.0) {
+            const unitScale = hasVowel
+              ? (1.0 + (tempoScale - 1.0) * 1.15)
+              : (1.0 + (tempoScale - 1.0) * 0.25);
+            desiredSec = srcDur * Math.min(3.6, unitScale);
+          } else {
+            desiredSec = srcDur * Math.max(0.40, tempoScale);
+          }
+        } else {
+          const baseBlend = s.phs.length >= 3 ? 0.24 : (s.phs.length === 2 ? 0.56 : 0.82);
+          const durWeight = baseBlend * settings.durationNorm;
+          desiredSec = srcDur * (1 - durWeight) + s.tdur * durWeight;
+        }
         if (s.manualSpeed) desiredSec /= Math.max(0.4, Math.min(2.5, s.manualSpeed));
 
         let proc = processUnitAudio(rawSeg, pr, desiredSec, hasVoiced, settings, sampleRate);
@@ -826,7 +860,6 @@
         }
 
         const rms = computeRms(proc);
-        const hasVowel = s.phs.some(p => VOWELS.has(p));
         let targetRms = hasVowel ? 0.132 : 0.072;
         if (!hasVowel && Math.abs(settings.consonantBoostDb) > 0.05) {
           targetRms *= Math.pow(10, settings.consonantBoostDb / 20);
@@ -853,10 +886,13 @@
             for (let k = 0; k < att; k++) proc[k] *= (k / Math.max(1, att));
             for (let k = 0; k < proc.length; k++) phraseOut.push(proc[k]);
             phrasePos += proc.length;
-          } else if (s.newWord && settings.wordGapMs > 0 && VOWELS.has(s.phs[0])) {
+          } else if (s.newWord && settings.wordGapMs > 0 && (VOWELS.has(s.phs[0]) || settings.singingMode)) {
             const fLen = Math.min(Math.floor(0.006 * sampleRate), phrasePos);
             for (let k = 0; k < fLen; k++) phraseOut[phrasePos - fLen + k] *= (1 - k / Math.max(1, fLen));
-            const gapN = Math.round((settings.wordGapMs / 1000) * sampleRate);
+            const effGapMs = settings.singingMode && (settings.speed || 1.0) < 0.9
+              ? Math.min(180, settings.wordGapMs + ((1 / Math.max(0.25, settings.speed)) - 1) * 38)
+              : settings.wordGapMs;
+            const gapN = Math.round((effGapMs / 1000) * sampleRate);
             for (let k = 0; k < gapN; k++) phraseOut.push(0);
             phrasePos += gapN;
             unitOutStartSample = phrasePos;
@@ -975,6 +1011,8 @@
   global.MarioSynth = {
     DEFAULT_SETTINGS,
     PRESETS,
-    synthesize
+    synthesize,
+    wsola,
+    wsolaStretch
   };
 })(window);

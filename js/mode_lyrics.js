@@ -344,24 +344,72 @@
     }
   }
 
-  // ---------- Step 3: Exact Speed + Melody-Matched Character Vocal Replacement ----------
+  // ---------- Step 3: Exact Speed + Vocal-Burst + Melody-Matched Character Vocal Replacement ----------
   function measureActiveVocalSpan(pcm, sr, startSec, endSec) {
-    if (!pcm || !pcm.length) return { vStart: startSec, vEnd: endSec, medF0: 0 };
+    const safeEnd = Math.max(startSec + 0.35, endSec);
+    if (!pcm || !pcm.length) {
+      return { vStart: startSec, vEnd: safeEnd, bursts: [{ s: startSec, e: safeEnd }], medF0: 0 };
+    }
     const i0 = Math.max(0, Math.floor(startSec * sr));
-    const i1 = Math.min(pcm.length, Math.ceil(endSec * sr));
-    if (i1 - i0 < 400) return { vStart: startSec, vEnd: endSec, medF0: 0 };
+    const i1 = Math.min(pcm.length, Math.ceil(safeEnd * sr));
+    if (i1 - i0 < 400) {
+      return { vStart: startSec, vEnd: safeEnd, bursts: [{ s: startSec, e: safeEnd }], medF0: 0 };
+    }
     const seg = pcm.subarray(i0, i1);
-    const { env, hopSec } = window.MarioAudioSep.computeRmsEnvelope(seg, sr, 0.02);
-    let peak = 0;
-    for (let i = 0; i < env.length; i++) if (env[i] > peak) peak = env[i];
-    if (peak < 0.01) return { vStart: startSec, vEnd: endSec, medF0: 0 };
+    const { env, hopSec } = window.MarioAudioSep.computeRmsEnvelope(seg, sr, 0.01);
+    if (!env.length) {
+      return { vStart: startSec, vEnd: safeEnd, bursts: [{ s: startSec, e: safeEnd }], medF0: 0 };
+    }
 
-    const th = peak * 0.16;
-    let first = 0, last = env.length - 1;
-    while (first < env.length - 1 && env[first] < th) first++;
-    while (last > first + 1 && env[last] < th) last--;
-    const vStart = startSec + first * hopSec;
-    const vEnd = Math.max(vStart + 0.25, startSec + (last + 1) * hopSec);
+    let peak = 0;
+    const sorted = Array.from(env);
+    for (let i = 0; i < env.length; i++) if (env[i] > peak) peak = env[i];
+    if (peak < 0.012) {
+      return { vStart: startSec, vEnd: safeEnd, bursts: [{ s: startSec, e: safeEnd }], medF0: 0 };
+    }
+    sorted.sort((a, b) => a - b);
+    const floor = sorted[Math.floor(sorted.length * 0.20)] || 0;
+    // Adaptive vocal activity threshold: rejects quiet instrumental bleed while catching full held notes
+    const th = Math.min(peak * 0.28, Math.max(0.014, floor + (peak - floor) * 0.16));
+
+    // Extract active vocal bursts, merging consonant gaps < 0.26s
+    const rawBursts = [];
+    let inVoice = false;
+    let b0 = 0;
+    let bPeak = 0;
+    for (let i = 0; i < env.length; i++) {
+      if (env[i] >= th) {
+        if (!inVoice) { inVoice = true; b0 = i; bPeak = env[i]; }
+        else if (env[i] > bPeak) bPeak = env[i];
+      } else if (inVoice) {
+        inVoice = false;
+        rawBursts.push({ s: startSec + b0 * hopSec, e: startSec + i * hopSec, peak: bPeak });
+      }
+    }
+    if (inVoice) {
+      rawBursts.push({ s: startSec + b0 * hopSec, e: startSec + env.length * hopSec, peak: bPeak });
+    }
+
+    // Merge short gaps (< 0.26s) and discard tiny click blips (< 0.08s)
+    const merged = [];
+    for (const b of rawBursts) {
+      if (b.e - b.s < 0.06 && b.peak < peak * 0.45) continue;
+      if (merged.length && (b.s - merged[merged.length - 1].e) < 0.26) {
+        merged[merged.length - 1].e = b.e;
+        merged[merged.length - 1].peak = Math.max(merged[merged.length - 1].peak, b.peak);
+      } else {
+        merged.push({ ...b });
+      }
+    }
+
+    // Drop trailing/leading weak noise blips (< 0.24s and low energy)
+    const cleanBursts = merged.filter(b => (b.e - b.s >= 0.22) || b.peak >= peak * 0.42);
+    const finalBursts = cleanBursts.length
+      ? cleanBursts.map(b => ({ s: Math.max(startSec, b.s), e: Math.min(safeEnd, Math.max(b.s + 0.25, b.e)) }))
+      : [{ s: startSec, e: safeEnd }];
+
+    const vStart = finalBursts[0].s;
+    const vEnd = Math.max(vStart + 0.28, finalBursts[finalBursts.length - 1].e);
 
     // Measure median F0 of original singer in this line for optional melody matching
     const pt = window.MarioAudioSep.extractPitchTrack(seg, sr, 0.035);
@@ -369,7 +417,84 @@
     for (let i = 0; i < pt.f0.length; i++) if (pt.f0[i] > 75 && pt.f0[i] < 480) voiced.push(pt.f0[i]);
     voiced.sort((a, b) => a - b);
     const medF0 = voiced.length >= 3 ? voiced[voiced.length >> 1] : 0;
-    return { vStart, vEnd, medF0 };
+    return { vStart, vEnd, bursts: finalBursts, medF0 };
+  }
+
+  function partitionWordsAcrossBursts(text, bursts) {
+    // Only split across distinct vocal bursts if there are real mid-line pauses and enough words
+    const tokens = String(text || "").trim().split(/\s+/).filter(Boolean);
+    if (!bursts || bursts.length <= 1 || tokens.length < bursts.length || /\[[^\]]+\]/.test(text)) {
+      const s = bursts && bursts.length ? bursts[0].s : 0;
+      const e = bursts && bursts.length ? bursts[bursts.length - 1].e : 1;
+      return [{ s, e, text }];
+    }
+
+    const totalBurstDur = bursts.reduce((sum, b) => sum + Math.max(0.2, b.e - b.s), 0);
+    // Weight each word roughly by syllable/vowel count so longer words get proportional singing time
+    const wordWeights = tokens.map(w => {
+      const syls = (w.toLowerCase().match(/[aeiouy]+/g) || []).length;
+      return Math.max(1, syls) + (/[,.!?;:—-]$/.test(w) ? 0.35 : 0);
+    });
+    const totalW = wordWeights.reduce((a, b) => a + b, 0);
+
+    const out = [];
+    let tokIdx = 0;
+    let cumDur = 0;
+    let cumW = 0;
+    for (let bi = 0; bi < bursts.length; bi++) {
+      const b = bursts[bi];
+      const bDur = Math.max(0.2, b.e - b.s);
+      cumDur += bDur;
+      const targetW = (cumDur / totalBurstDur) * totalW;
+      const remainingBursts = bursts.length - bi - 1;
+      const maxEndIdx = tokens.length - remainingBursts;
+
+      const slice = [];
+      while (tokIdx < maxEndIdx) {
+        const w = wordWeights[tokIdx];
+        if (slice.length > 0 && (cumW + w * 0.5) > targetW) break;
+        slice.push(tokens[tokIdx]);
+        cumW += w;
+        tokIdx++;
+      }
+      if (!slice.length && tokIdx < tokens.length) {
+        slice.push(tokens[tokIdx]);
+        cumW += wordWeights[tokIdx];
+        tokIdx++;
+      }
+      if (bi === bursts.length - 1 && tokIdx < tokens.length) {
+        while (tokIdx < tokens.length) slice.push(tokens[tokIdx++]);
+      }
+      if (slice.length) {
+        out.push({ s: b.s, e: b.e, text: slice.join(" ") });
+      }
+    }
+    return out.length ? out : [{ s: bursts[0].s, e: bursts[bursts.length - 1].e, text }];
+  }
+
+  function snapAllLinesToVocals() {
+    if (!vocalPcm || !vocalPcm.length) {
+      alert("Load a song & separate vocals (or load Manual Vocals) first!");
+      return;
+    }
+    if (!lyricLines.length) {
+      alert("Add, search, or paste lyrics first!");
+      return;
+    }
+    lyricLines.sort((a, b) => a.start - b.start);
+    const totalSongSec = vocalPcm.length / sampleRate;
+    for (let i = 0; i < lyricLines.length; i++) {
+      const ln = lyricLines[i];
+      const nextStart = (i + 1 < lyricLines.length)
+        ? lyricLines[i + 1].start
+        : Math.min(totalSongSec, ln.start + 9.0);
+      const searchEnd = Math.min(totalSongSec, Math.max(ln.end, nextStart - 0.04));
+      const span = measureActiveVocalSpan(vocalPcm, sampleRate, ln.start, searchEnd);
+      ln.start = +span.vStart.toFixed(2);
+      ln.end = +Math.max(ln.start + 0.35, span.vEnd).toFixed(2);
+    }
+    renderLyricTable();
+    window.MarioApp.setStatus(`Snapped ${lyricLines.length} lyric lines to exact song vocal boundaries!`);
   }
 
   function extractWordsFromSpans(spans, offsetSec, scaleDur) {
@@ -456,20 +581,24 @@
       const charVoc = new Float32Array(totalSamples);
       coverCharTimeline = [];
 
+      // Sort a copy by start time so nextLineStart is always strictly ordered
+      const orderedLines = lyricLines.slice().sort((a, b) => a.start - b.start);
+
       // Measure base F0 of each voice pack for pitch-follow target
-      for (let i = 0; i < lyricLines.length; i++) {
-        const ln = lyricLines[i];
+      for (let i = 0; i < orderedLines.length; i++) {
+        const ln = orderedLines[i];
         const cleanTxt = (ln.text || "").trim();
         if (!cleanTxt) continue;
         const vid = ln.voiceOverride || leadVoice;
         const pack = window.MarioApp.voicePacks.get(vid);
         const charBaseF0 = (pack && pack.baseF0) || 155;
 
-        window.MarioApp.updateExportProgress(0.10 + 0.80 * (i / lyricLines.length), `Synthesizing line ${i + 1}/${lyricLines.length}: "${cleanTxt.slice(0, 28)}"...`);
+        window.MarioApp.updateExportProgress(0.10 + 0.80 * (i / orderedLines.length), `Synthesizing line ${i + 1}/${orderedLines.length}: "${cleanTxt.slice(0, 28)}"...`);
         await new Promise(r => setTimeout(r, 0));
 
-        const span = measureActiveVocalSpan(vocalPcm, sampleRate, ln.start, ln.end);
-        const targetDur = Math.max(0.32, span.vEnd - span.vStart);
+        const nextLineStart = (i + 1 < orderedLines.length) ? orderedLines[i + 1].start : totalDur;
+        const searchEnd = Math.min(nextLineStart - 0.03, Math.max(ln.end, ln.start + 0.35));
+        const span = measureActiveVocalSpan(vocalPcm, sampleRate, ln.start, searchEnd);
 
         // Compute optional melody-matching pitch shift in semitones
         let semiShift = 0;
@@ -478,56 +607,77 @@
           semiShift = Math.max(-7, Math.min(7, rawSemi * pitchFollow));
         }
 
-        // Pass 1: Synthesize at natural speed to measure native duration
-        let res = await window.MarioApp.synthesizeLine(cleanTxt, vid, {
-          speed: 1.0,
-          pitchShift: semiShift,
-          allowSpeakerTags: true
-        });
+        // Split line across real mid-line vocal bursts if the original singer pauses mid-line!
+        const segments = partitionWordsAcrossBursts(cleanTxt, span.bursts);
 
-        // Pass 2: Match EXACT speed & timing of original singer via WSOLA speed adjustment!
-        if (res.duration > 0.15) {
-          const ratio = res.duration / targetDur;
-          const exactSpeed = Math.max(0.52, Math.min(2.4, ratio));
-          if (Math.abs(ratio - 1.0) > 0.06) {
-            res = await window.MarioApp.synthesizeLine(cleanTxt, vid, {
-              speed: exactSpeed,
-              pitchShift: semiShift,
-              allowSpeakerTags: true
-            });
+        for (const seg of segments) {
+          const segTxt = (seg.text || "").trim();
+          if (!segTxt) continue;
+          const targetDur = Math.max(0.28, seg.e - seg.s);
+
+          // Pass 1: Synthesize at natural speed to measure native character duration
+          let res = await window.MarioApp.synthesizeLine(segTxt, vid, {
+            speed: 1.0,
+            singingMode: true,
+            pitchShiftSemitones: semiShift,
+            allowSpeakerTags: true
+          });
+
+          // Pass 2: True singing-mode vowel stretch to match exact vocal speed (slowing down OR speeding up!)
+          if (res.duration > 0.12) {
+            const desiredSpeed = res.duration / targetDur;
+            const synthSpeed = Math.max(0.26, Math.min(2.6, desiredSpeed));
+            if (Math.abs(desiredSpeed - 1.0) > 0.05) {
+              res = await window.MarioApp.synthesizeLine(segTxt, vid, {
+                speed: synthSpeed,
+                singingMode: true,
+                durationNorm: 0.92,
+                pitchShiftSemitones: semiShift,
+                allowSpeakerTags: true
+              });
+            }
           }
+
+          // Pass 3: Pitch-preserving WSOLA exact-duration lock!
+          // Slows down OR speeds up cleanly so character vocal + captions match targetDur to the exact beat!
+          let finalPcm = res.pcm;
+          const rawDur = Math.max(0.05, finalPcm.length / masterSr);
+          const stretchNeeded = targetDur / rawDur;
+          if (Math.abs(stretchNeeded - 1.0) > 0.025 && window.MarioSynth && typeof window.MarioSynth.wsolaStretch === "function") {
+            const safeStretch = Math.max(0.35, Math.min(4.5, stretchNeeded));
+            finalPcm = window.MarioSynth.wsolaStretch(finalPcm, safeStretch, masterSr);
+          }
+
+          const outStart = Math.max(0, Math.round(seg.s * masterSr));
+          const availSamples = Math.max(0, totalSamples - outStart);
+          const hardSlotMax = Math.round(Math.max(targetDur + 0.06, Math.min(nextLineStart - seg.s - 0.02, targetDur + 0.20)) * masterSr);
+          const copyLen = Math.min(availSamples, finalPcm.length, Math.max(256, hardSlotMax));
+          const fadeN = Math.min(220, copyLen >> 3);
+
+          for (let k = 0; k < copyLen; k++) {
+            let env = 1.0;
+            if (k < fadeN) env = k / fadeN;
+            else if (copyLen - k < fadeN) env = (copyLen - k) / fadeN;
+            charVoc[outStart + k] += finalPcm[k] * vocGain * env;
+          }
+
+          const actualDur = copyLen / masterSr;
+          // Exact ratio linking stretched song playback time <-> unstretched synth timeline!
+          const timeStretch = actualDur / Math.max(0.05, res.duration);
+          const playbackRate = res.duration / Math.max(0.05, actualDur);
+          const words = extractWordsFromSpans(res.spans, seg.s, timeStretch);
+
+          coverCharTimeline.push({
+            start: seg.s,
+            end: seg.s + actualDur,
+            voiceId: vid,
+            synthResult: res,
+            playbackRate,
+            text: segTxt,
+            fullLineText: cleanTxt,
+            words
+          });
         }
-
-        // Place onto charVoc buffer with micro-fade + gentle fine-fit if still slightly over slot
-        const outStart = Math.max(0, Math.round(span.vStart * masterSr));
-        const maxLen = Math.min(totalSamples - outStart, Math.round(Math.max(targetDur + 0.25, res.duration) * masterSr));
-        const srcPcm = res.pcm;
-        const fineScale = srcPcm.length > maxLen ? (srcPcm.length / Math.max(1, maxLen)) : 1.0;
-        const copyLen = Math.min(maxLen, Math.floor(srcPcm.length / fineScale));
-        const fadeN = Math.min(220, copyLen >> 3);
-
-        for (let k = 0; k < copyLen; k++) {
-          const sp = k * fineScale;
-          const idx = sp | 0;
-          const frac = sp - idx;
-          const sample = idx + 1 < srcPcm.length ? (srcPcm[idx] * (1 - frac) + srcPcm[idx + 1] * frac) : srcPcm[srcPcm.length - 1];
-          let env = 1.0;
-          if (k < fadeN) env = k / fadeN;
-          else if (copyLen - k < fadeN) env = (copyLen - k) / fadeN;
-          charVoc[outStart + k] += sample * vocGain * env;
-        }
-
-        const actualDur = copyLen / masterSr;
-        const words = extractWordsFromSpans(res.spans, span.vStart, 1 / fineScale);
-        coverCharTimeline.push({
-          start: span.vStart,
-          end: span.vStart + actualDur,
-          voiceId: vid,
-          synthResult: res,
-          fineScale,
-          text: cleanTxt,
-          words
-        });
       }
 
       // Optional light stereo studio vocal reverb/slapback so character vocals glue into the music!
@@ -596,12 +746,12 @@
       let activeWord = null;
       if (activeEntry.words && activeEntry.words.length) {
         for (const wd of activeEntry.words) {
-          if (t >= wd.t0 - 0.04 && t <= wd.t1 + 0.14) { activeWord = wd; break; }
+          if (t >= wd.t0 - 0.02 && t < wd.t1) { activeWord = wd; break; }
         }
         if (!activeWord) {
-          // Pick closest word
+          // Hold last spoken word cleanly across tiny inter-word gaps
           for (let i = activeEntry.words.length - 1; i >= 0; i--) {
-            if (t >= activeEntry.words[i].t0) { activeWord = activeEntry.words[i]; break; }
+            if (t >= activeEntry.words[i].t0 - 0.02) { activeWord = activeEntry.words[i]; break; }
           }
         }
       }
@@ -739,7 +889,7 @@
     }
 
     if (active && active.synthResult) {
-      const localT = Math.max(0, (t - active.start) * (active.fineScale || 1));
+      const localT = Math.max(0, (t - active.start) * (active.playbackRate || 1));
       if (deterministic) {
         await window.MarioApp.visualManager.renderAtTimeAsync(ctx, w, h, localT, active.synthResult, synthSettings, visualStateBag);
       } else {
@@ -863,8 +1013,9 @@
               <textarea class="qt-textarea" id="lyr-paste-box" rows="3" placeholder="Paste plain lyrics OR [00:12.40] LRC timestamped lyrics here..."></textarea>
               <div class="qt-row" style="margin-top:4px">
                 <button class="qt-mini-btn primary" id="lyr-btn-align" type="button">Align Pasted Lyrics to Vocals</button>
-                <button class="qt-mini-btn" id="lyr-btn-ai" type="button">Auto-Detect Lyrics (AI)</button>
-                <button class="qt-mini-btn" id="lyr-btn-addline" type="button">+ Add Line</button>
+                <button class="qt-mini-btn" id="lyr-btn-snap" type="button" title="Snap every line's Start/End directly to active song vocals">Snap to Vocals</button>
+                <button class="qt-mini-btn" id="lyr-btn-ai" type="button">Auto-Detect (AI)</button>
+                <button class="qt-mini-btn" id="lyr-btn-addline" type="button">+ Line</button>
                 <button class="qt-mini-btn" id="lyr-btn-nudge-m" type="button" title="Shift all lines -0.1s">-0.1s</button>
                 <button class="qt-mini-btn" id="lyr-btn-nudge-p" type="button" title="Shift all lines +0.1s">+0.1s</button>
               </div>
@@ -983,6 +1134,7 @@
       applyParsedLines(parsed);
       window.MarioApp.setStatus(`Aligned ${parsed.length} lyric lines!`);
     });
+    document.getElementById("lyr-btn-snap").addEventListener("click", snapAllLinesToVocals);
     document.getElementById("lyr-btn-ai").addEventListener("click", runAutoDetectLyrics);
     document.getElementById("lyr-btn-addline").addEventListener("click", () => {
       const last = lyricLines.length ? lyricLines[lyricLines.length - 1].end : 0.5;
