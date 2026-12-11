@@ -354,10 +354,39 @@
     return { f0: smooth, rms, hopSec, count: n };
   }
 
+  // ---------- Voice-Band (250Hz - 3200Hz) RMS Envelope (ignores kick drums, bass & hi-hats!) ----------
+  function computeVoiceBandEnvelope(pcm, sr, hopSec = 0.01) {
+    if (!pcm || !pcm.length) return { env: new Float32Array(0), hopSec };
+    // Lightweight 2-pole Butterworth HPF @ 250Hz + LPF @ 3200Hz
+    const n = pcm.length;
+    const filt = new Float32Array(n);
+    const wHp = 2 * Math.PI * 250 / sr;
+    const cosHp = Math.cos(wHp), alphaHp = Math.sin(wHp) / Math.SQRT2, a0Hp = 1 + alphaHp;
+    const b0Hp = ((1 + cosHp) / 2) / a0Hp, b1Hp = (-(1 + cosHp)) / a0Hp, b2Hp = b0Hp;
+    const a1Hp = (-2 * cosHp) / a0Hp, a2Hp = (1 - alphaHp) / a0Hp;
+
+    const wLp = 2 * Math.PI * Math.min(3200, sr * 0.42) / sr;
+    const cosLp = Math.cos(wLp), alphaLp = Math.sin(wLp) / Math.SQRT2, a0Lp = 1 + alphaLp;
+    const b0Lp = ((1 - cosLp) / 2) / a0Lp, b1Lp = (1 - cosLp) / a0Lp, b2Lp = b0Lp;
+    const a1Lp = (-2 * cosLp) / a0Lp, a2Lp = (1 - alphaLp) / a0Lp;
+
+    let hx1 = 0, hx2 = 0, hy1 = 0, hy2 = 0;
+    let lx1 = 0, lx2 = 0, ly1 = 0, ly2 = 0;
+    for (let i = 0; i < n; i++) {
+      const x = pcm[i];
+      const yh = b0Hp * x + b1Hp * hx1 + b2Hp * hx2 - a1Hp * hy1 - a2Hp * hy2;
+      hx2 = hx1; hx1 = x; hy2 = hy1; hy1 = yh;
+      const yl = b0Lp * yh + b1Lp * lx1 + b2Lp * lx2 - a1Lp * ly1 - a2Lp * ly2;
+      lx2 = lx1; lx1 = yh; ly2 = ly1; ly1 = yl;
+      filt[i] = yl;
+    }
+    return computeRmsEnvelope(filt, sr, hopSec);
+  }
+
   // ---------- Vocal Phrase Onset / Activity Detector ----------
   function detectVocalPhrases(vocalPcm, sr, opts = {}) {
     const hopSec = 0.025;
-    const { env } = computeRmsEnvelope(vocalPcm, sr, hopSec);
+    const { env } = computeVoiceBandEnvelope(vocalPcm, sr, hopSec);
     const sorted = Array.from(env).sort((a, b) => a - b);
     const p20 = sorted[Math.floor(sorted.length * 0.20)] || 0;
     const p90 = sorted[Math.floor(sorted.length * 0.90)] || 0.1;
@@ -480,16 +509,19 @@
         const avail = Math.max(0.55, nextT - curStart - 0.05);
 
         // If vocal phrases were detected from the real song vocals, snap each LRC line's end
-        // directly to the actual sung vocal activity inside [curStart, nextT - 0.04]!
+        // directly to the actual sung vocal activity inside [curStart, nextT - 0.05] while NEVER
+        // stealing the next line's pickup syllable right before nextT!
         let chosenEnd = 0;
         if (vocalPhrases && vocalPhrases.length > 0) {
           let lastOverlapEnd = 0;
           for (const p of vocalPhrases) {
             if (p.end <= curStart + 0.06) continue;
-            if (p.start >= nextT - 0.04) break;
-            // Ignore a phrase that starts only after a big instrumental gap (>1.5s) from previous vocal
-            if (lastOverlapEnd > 0 && p.start - lastOverlapEnd > 1.5) break;
-            const clippedEnd = Math.min(p.end, nextT - 0.04);
+            if (p.start >= nextT - 0.05) break;
+            // Ignore any disconnected burst after a >=0.50s gap that sits right before nextT (pickup of next line!)
+            if (lastOverlapEnd > 0 && p.start - lastOverlapEnd >= 0.45 && (nextT - p.start) < 0.65) break;
+            // Ignore a phrase that starts only after a big instrumental gap (>1.1s) from previous vocal
+            if (lastOverlapEnd > 0 && p.start - lastOverlapEnd > 1.1) break;
+            const clippedEnd = Math.min(p.end, nextT - 0.05);
             if (clippedEnd > lastOverlapEnd) lastOverlapEnd = clippedEnd;
           }
           if (lastOverlapEnd > curStart + 0.45) {
@@ -497,7 +529,7 @@
           }
         }
         if (!chosenEnd) {
-          // Generous singing window: keep full LRC slot up to next line (capped only on long instrumental breaks >7.5s)
+          // Generous singing window: keep full LRC slot up to next line (capped only on long instrumental breaks)
           const words = Math.max(1, lrcHits[i].text.split(/\s+/).length);
           const maxSingSlot = Math.min(9.5, Math.max(4.5, words * 0.95));
           chosenEnd = curStart + Math.min(avail, maxSingSlot);
@@ -507,25 +539,25 @@
       return lrcHits;
     }
 
-    // Plain lyrics -> align cleanly onto detected vocalPhrases!
+    // Plain lyrics -> align cleanly onto detected vocalPhrases WITHOUT spanning across big instrumental breaks!
     const cleanLines = lines.filter(l => !/^\[.*\]$/.test(l));
     if (!cleanLines.length) return [];
 
     if (vocalPhrases && vocalPhrases.length > 0) {
-      // Distribute lines across total active vocal time weighted by syllable/word count!
       const totalVocalSec = vocalPhrases.reduce((s, p) => s + (p.end - p.start), 0);
       const weights = cleanLines.map(l => Math.max(2, l.split(/\s+/).length));
       const totalW = weights.reduce((a, b) => a + b, 0);
 
-      // Map cumulative vocal time -> real song time
-      const vocalToSongTime = (vt) => {
+      const vocalToPhrasePos = (vt) => {
         let acc = 0;
-        for (const p of vocalPhrases) {
+        for (let pi = 0; pi < vocalPhrases.length; pi++) {
+          const p = vocalPhrases[pi];
           const d = p.end - p.start;
-          if (vt <= acc + d) return p.start + (vt - acc);
+          if (vt <= acc + d) return { pi, t: p.start + (vt - acc), remInPhrase: (acc + d) - vt };
           acc += d;
         }
-        return vocalPhrases[vocalPhrases.length - 1].end;
+        const last = vocalPhrases[vocalPhrases.length - 1];
+        return { pi: vocalPhrases.length - 1, t: last.end, remInPhrase: 0 };
       };
 
       const out = [];
@@ -534,9 +566,26 @@
         const vt0 = (wAcc / totalW) * totalVocalSec;
         wAcc += weights[i];
         const vt1 = (wAcc / totalW) * totalVocalSec;
-        const s0 = vocalToSongTime(vt0);
-        const s1 = Math.max(s0 + 0.45, vocalToSongTime(vt1));
-        out.push({ start: +s0.toFixed(2), end: +s1.toFixed(2), text: cleanLines[i] });
+        const p0 = vocalToPhrasePos(vt0);
+        const p1 = vocalToPhrasePos(vt1);
+
+        let s0 = p0.t;
+        let s1 = p1.t;
+        // Prevent a single lyric line from bridging across a big (>1.1s) instrumental gap!
+        if (p1.pi > p0.pi) {
+          const gap = vocalPhrases[p0.pi + 1].start - vocalPhrases[p0.pi].end;
+          if (gap > 1.1) {
+            if (p0.remInPhrase < 0.65) {
+              // Start cleanly at the new phrase instead of dangling at the tail of the old phrase
+              s0 = vocalPhrases[p0.pi + 1].start;
+              s1 = Math.max(s0 + 0.55, p1.t);
+            } else {
+              // Finish cleanly at the end of the current phrase before the instrumental break
+              s1 = vocalPhrases[p0.pi].end;
+            }
+          }
+        }
+        out.push({ start: +s0.toFixed(2), end: +Math.max(s0 + 0.45, s1).toFixed(2), text: cleanLines[i] });
       }
       return out;
     }
@@ -775,6 +824,7 @@
   global.MarioAudioSep = {
     separateVocalsInstrumental,
     computeRmsEnvelope,
+    computeVoiceBandEnvelope,
     extractPitchTrack,
     detectVocalPhrases,
     searchLyricsByName,

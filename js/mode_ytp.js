@@ -1572,6 +1572,15 @@
       updatePreviewAndUI();
     });
 
+    // Live-refresh YTP Line Swapper voice list whenever a Custom Character is added or deleted
+    window.addEventListener("mariotalk:voiceschanged", () => {
+      const sel = document.getElementById("ytp-swap-voice");
+      if (!sel) return;
+      const cur = sel.value || "mario";
+      sel.innerHTML = window.MarioApp.buildVoiceSelectOptionsHtml(cur, { includeCustom: true });
+      if (window.MarioApp.VOICE_CATALOG[cur]) sel.value = cur;
+    });
+
     // Keyboard shortcuts inside YTP mode
     window.addEventListener("keydown", (e) => {
       if (window.MarioApp.getMode() !== "ytp") return;

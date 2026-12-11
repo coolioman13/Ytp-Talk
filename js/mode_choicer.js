@@ -253,7 +253,9 @@
     hostCaps = detectHostCapabilities();
     activeSubTab = hostCaps.mpEnabled ? "mp" : "sp";
 
-    const voiceOptionsHtml = window.MarioApp.buildVoiceSelectOptionsHtml("mario");
+    // IMPORTANT: Custom characters work in Singleplayer ONLY — strictly excluded from Online Multiplayer!
+    const mpVoiceOptionsHtml = window.MarioApp.buildVoiceSelectOptionsHtml("mario", { includeCustom: false });
+    const spVoiceOptionsHtml = window.MarioApp.buildVoiceSelectOptionsHtml("mario", { includeCustom: true });
     const toneOptionsHtml = TONE_CARDS.map(t => `<option value="${t.id}">${t.name}</option>`).join("");
     const limitOptionsHtml = Object.values(MEME_LIMITS).map(l =>
       `<option value="${l.id}"${l.id === "standard" ? " selected" : ""}>${l.label}</option>`
@@ -365,10 +367,10 @@
 
                 <!-- MP Secret Director Meme Builder (VISIBLE ONLY TO DIRECTOR DURING secret_write!) -->
                 <div class="qt-box" id="cv-mp-director-box" style="display:none; border-color:#2b7cd3; background:#f7fbff;">
-                  <div class="qt-box-title">TOP SECRET — Only YOU Can See This!</div>
+                  <div class="qt-box-title">TOP SECRET — Only YOU Can See This! (Built-in 30 Voices)</div>
                   <div class="qt-row">
                     <label style="width:66px">Character:</label>
-                    <select id="cv-mp-dir-voice" class="qt-select" style="flex:1">${voiceOptionsHtml}</select>
+                    <select id="cv-mp-dir-voice" class="qt-select" style="flex:1">${mpVoiceOptionsHtml}</select>
                     <button class="qt-mini-btn" id="cv-mp-dir-rand" type="button" title="Random hilarious meme idea">Random</button>
                   </div>
                   <div class="qt-row">
@@ -420,7 +422,7 @@
                 <div class="qt-box-title">Generate Your Own Meme to Match</div>
                 <div class="qt-row">
                   <label style="width:66px">Character:</label>
-                  <select id="cv-sp-voice" class="qt-select" style="flex:1">${voiceOptionsHtml}</select>
+                  <select id="cv-sp-voice" class="qt-select" style="flex:1">${spVoiceOptionsHtml}</select>
                   <button class="qt-mini-btn" id="cv-sp-rand-idea" type="button">Idea</button>
                 </div>
                 <div class="qt-row">
@@ -1338,10 +1340,11 @@
 
     if (msg.type === "director_submit") {
       if (roomState.phase !== "secret_write" || senderId !== roomState.directorId) return;
-      // HARD SERVER/HOST-SIDE ENFORCEMENT OF MEME LENGTH LIMIT!
+      // HARD SERVER/HOST-SIDE ENFORCEMENT OF MEME LENGTH LIMIT & BUILT-IN VOICES ONLY (NO CUSTOM CHARS IN MP)!
       const safeText = sanitizeAndLimitMeme(msg.text, roomState.limitId);
       if (!safeText) return;
-      const voiceId = window.MarioApp.VOICE_CATALOG[msg.voiceId] ? msg.voiceId : "mario";
+      const voiceId = (window.MarioApp.VOICE_CATALOG[msg.voiceId] && !window.MarioApp.isCustomVoice(msg.voiceId))
+        ? msg.voiceId : "mario";
       const toneId = getToneCard(msg.toneId).id;
       const speed = Math.max(0.75, Math.min(1.45, parseFloat(msg.speed) || 1.0));
       const pitch = Math.max(-5, Math.min(5, parseFloat(msg.pitch) || 0));
@@ -1982,6 +1985,14 @@
       if (initialized && !currentMeme && !currentSecretHidden) {
         drawStageIdle("mario");
       }
+    });
+    // Live-refresh Singleplayer voice list with Custom Characters (NEVER Online Multiplayer!)
+    window.addEventListener("mariotalk:voiceschanged", () => {
+      const spSel = document.getElementById("cv-sp-voice");
+      if (!spSel) return;
+      const cur = spSel.value || "mario";
+      spSel.innerHTML = window.MarioApp.buildVoiceSelectOptionsHtml(cur, { includeCustom: true });
+      if (window.MarioApp.VOICE_CATALOG[cur]) spSel.value = cur;
     });
     window.MarioApp.registerModeController("choicer", {
       onActivate() {

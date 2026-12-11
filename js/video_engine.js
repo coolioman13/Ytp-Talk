@@ -415,6 +415,94 @@
     }
   }
 
+  // ---------- 2b. Custom Character Image Portrait Engine (1 idle + 1..N talking images or single-image bounce!) ----------
+  class CustomImageVisualEngine {
+    constructor(bitmaps, idleIdx = 0) {
+      this.bitmaps = Array.isArray(bitmaps) ? bitmaps.filter(Boolean) : [];
+      this.idleIdx = Math.max(0, Math.min(this.bitmaps.length - 1, idleIdx || 0));
+      this.ready = this.bitmaps.length > 0;
+    }
+
+    dispose() {
+      for (const bm of this.bitmaps) {
+        if (bm && bm.close) { try { bm.close(); } catch (_) {} }
+      }
+      this.bitmaps = [];
+      this.ready = false;
+    }
+
+    drawBitmapCover(ctx, canvasW, canvasH, bm, talkingPulse = 0) {
+      if (!bm) return;
+      const sw = bm.width || canvasW;
+      const sh = bm.height || canvasH;
+      const scale = Math.min(canvasW / sw, canvasH / sh) * (1 + talkingPulse * 0.045);
+      const dw = sw * scale;
+      const dh = sh * scale;
+      const dx = (canvasW - dw) / 2;
+      const dy = (canvasH - dh) / 2 - talkingPulse * 5;
+      ctx.fillStyle = "#111111";
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      ctx.drawImage(bm, dx, dy, dw, dh);
+    }
+
+    drawIdle(ctx, canvasW, canvasH) {
+      if (!this.ready) return;
+      this.drawBitmapCover(ctx, canvasW, canvasH, this.bitmaps[this.idleIdx], 0);
+    }
+
+    drawTalking(ctx, canvasW, canvasH, stepKey, seed, pulse = 0) {
+      if (!this.ready) return;
+      if (this.bitmaps.length === 1) {
+        this.drawBitmapCover(ctx, canvasW, canvasH, this.bitmaps[0], Math.max(0.45, pulse));
+        return;
+      }
+      const talkPool = [];
+      for (let i = 0; i < this.bitmaps.length; i++) {
+        if (i !== this.idleIdx) talkPool.push(i);
+      }
+      if (!talkPool.length) talkPool.push(0);
+      const hash = (k) => {
+        let h = ((k * 2654435761) ^ ((seed || 1337) * 2246822519)) >>> 0;
+        h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+        return (h ^ (h >>> 16)) >>> 0;
+      };
+      const idx = talkPool[hash(stepKey) % talkPool.length];
+      this.drawBitmapCover(ctx, canvasW, canvasH, this.bitmaps[idx], pulse * 0.35);
+    }
+  }
+
+  // ---------- 2c. Multi-Clip Video Engine (Seamless Exact-Frame Lookup Across 1..N Character Video Clips) ----------
+  class MultiClipVideoEngine {
+    constructor(clips) {
+      // clips: [{ startSec, endSec, engine: MarioVideoEngine }]
+      this.clips = (clips || []).filter(c => c && c.engine && c.engine.ready);
+      this.ready = this.clips.length > 0;
+      this.mode = this.clips.some(c => c.engine.mode === "video") ? "video" : "webcodecs";
+    }
+
+    dispose() {
+      for (const c of this.clips) {
+        if (c.engine && c.engine.dispose) c.engine.dispose();
+      }
+      this.clips = [];
+      this.ready = false;
+    }
+
+    drawVideoTime(ctx, canvasW, canvasH, globalTime) {
+      if (!this.ready) return;
+      let target = this.clips[0];
+      for (const c of this.clips) {
+        if (globalTime >= c.startSec && globalTime <= c.endSec) {
+          target = c;
+          break;
+        }
+        if (globalTime > c.endSec) target = c;
+      }
+      const localT = Math.max(0, Math.min(Math.max(0.01, target.endSec - target.startSec - 0.02), globalTime - target.startSec));
+      target.engine.drawVideoTime(ctx, canvasW, canvasH, localT);
+    }
+  }
+
   // ---------- 3. Unified Multi-Character Visual Manager ----------
   class MarioVisualManager {
     constructor() {
@@ -438,6 +526,21 @@
       });
     }
 
+    registerCustomImages(speakerId, imgEngine) {
+      this.engines.set(speakerId, {
+        type: "custom_images",
+        engine: imgEngine
+      });
+    }
+
+    unregister(speakerId) {
+      const prev = this.engines.get(speakerId);
+      if (prev && prev.engine && typeof prev.engine.dispose === "function") {
+        try { prev.engine.dispose(); } catch (_) {}
+      }
+      this.engines.delete(speakerId);
+    }
+
     has(speakerId) {
       const e = this.engines.get(speakerId);
       return !!(e && e.engine && e.engine.ready);
@@ -450,6 +553,8 @@
       ctx.fillRect(0, 0, canvasW, canvasH);
       if (entry.type === "spritesheet") {
         entry.engine.drawFrameIndex(ctx, canvasW, canvasH, entry.engine.meta.idleFrame || 0);
+      } else if (entry.type === "custom_images") {
+        entry.engine.drawIdle(ctx, canvasW, canvasH);
       } else {
         const idleT = entry.visuals?.idle ?? entry.minSec;
         entry.engine.drawVideoTime(ctx, canvasW, canvasH, idleT);
@@ -482,6 +587,20 @@
       const spk = active.visualSpeaker || defaultVoice;
       const entry = this.engines.get(spk) || this.engines.get(defaultVoice) || this.engines.get("mario");
       if (!entry || !entry.engine.ready) return;
+
+      // ---- Custom Image Portraits Mode (Separate Audio + 1..N Images) ----
+      if (entry.type === "custom_images") {
+        if (settings.videoMode === "freeze" || active.isPause) {
+          entry.engine.drawIdle(ctx, canvasW, canvasH);
+          return;
+        }
+        const holdSec = Math.max(0.11, (settings.minVisualCutMs || 55) / 1000 * 2.0);
+        const beat = Math.floor(playbackTime / holdSec);
+        const stepKey = ((active.spanIndex || 0) * 5) + beat;
+        const pulse = 0.5 + 0.5 * Math.abs(Math.sin(playbackTime * 14));
+        entry.engine.drawTalking(ctx, canvasW, canvasH, stepKey, settings.seed || 1337, pulse);
+        return;
+      }
 
       // ---- Sprite Sheet Mode (All 8 TF2 Mercenaries: random Meet the Team talking frames!) ----
       if (entry.type === "spritesheet") {
@@ -589,5 +708,7 @@
 
   global.MarioVideoEngine = MarioVideoEngine;
   global.TF2FrameSheetEngine = TF2FrameSheetEngine;
+  global.CustomImageVisualEngine = CustomImageVisualEngine;
+  global.MultiClipVideoEngine = MultiClipVideoEngine;
   global.MarioVisualManager = MarioVisualManager;
 })(window);

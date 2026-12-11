@@ -69,6 +69,10 @@
           <button class="menu-item" data-mode="choicer" type="button">
             <span class="check" data-mchk="choicer"></span><span>Choicer Voicer (Single / Online MP)</span>
           </button>
+          <div class="menu-sep"></div>
+          <button class="menu-item" data-mode="creator" type="button">
+            <span class="check" data-mchk="creator"></span><span>Custom Character Creator</span>
+          </button>
         </div>
       </div>
 
@@ -180,7 +184,11 @@
           <button class="menu-item" data-voice="spy" type="button">
             <span class="check" data-vchk="spy"></span><span>Spy</span>
           </button>
+          <div id="voice-menu-custom-slot"></div>
           <div class="menu-sep"></div>
+          <button class="menu-item" id="act-open-creator" type="button">
+            <span class="check">+</span><span>Create Custom Character...</span>
+          </button>
           <button class="menu-item" id="act-toggle-tags" type="button">
             <span class="check" id="chk-tags">&#10003;</span><span>Allow Inline [character] Tags</span>
           </button>
@@ -231,6 +239,9 @@
 
     <!-- MODE 4: Choicer Voicer (Singleplayer & GitHub Pages Online Multiplayer) -->
     <div id="mode-choicer" class="mode-view"></div>
+
+    <!-- MODE 5: Custom Character Creator (Local Characters for Classic, YTP, Lyrics & Solo Choicer) -->
+    <div id="mode-creator" class="mode-view"></div>
   </div>
 
   <!-- Hidden file inputs -->
@@ -655,6 +666,9 @@
   speed &amp; melody matching + Impact meme caption music videos
 - Choicer Voicer: Singleplayer Mystery/Custom &amp; GitHub Pages Online P2P
   blind-surprise multiplayer with Signal Judges &amp; meme length limits
+- Custom Character Creator: Import video clips (recommended) or separate
+  audio + visuals, remove music, supply a word list, &amp; use everywhere
+  except Online Multiplayer (saved locally in IndexedDB)
 
 Included Characters (30 Voices):
 - Hotel Mario: Mario (Recommended), Luigi (synced footage)
@@ -708,14 +722,15 @@ Inline Director Tags:
   <script src="lib/lame.min.js"></script>
   <script src="lib/mp4-muxer.js"></script>
   <script src="lib/peerjs.min.js"></script>
-  <script src="js/g2p.js?v=2"></script>
-  <script src="js/synth.js?v=2"></script>
-  <script src="js/video_engine.js?v=2"></script>
-  <script src="js/exporter.js?v=2"></script>
-  <script src="js/audio_sep.js?v=2"></script>
-  <script src="js/app.js?v=2"></script>
-  <script src="js/mode_ytp.js?v=2"></script>
-  <script src="js/mode_lyrics.js?v=2"></script>
-  <script src="js/mode_choicer.js?v=2"></script>
+  <script src="js/g2p.js?v=3"></script>
+  <script src="js/synth.js?v=3"></script>
+  <script src="js/video_engine.js?v=3"></script>
+  <script src="js/exporter.js?v=3"></script>
+  <script src="js/audio_sep.js?v=3"></script>
+  <script src="js/app.js?v=3"></script>
+  <script src="js/mode_ytp.js?v=3"></script>
+  <script src="js/mode_lyrics.js?v=3"></script>
+  <script src="js/mode_choicer.js?v=3"></script>
+  <script src="js/mode_creator.js?v=3"></script>
 </body>
 </html>

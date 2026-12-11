@@ -47,6 +47,7 @@
 
   // Map<speakerId, { id, pcm, sampleRate, tokens, utterances, baseF0 }>
   const voicePacks = new Map();
+  const customVoices = new Map(); // id -> { id, label, tag, isCustom: true, wordCount, tokenCount, visualKind }
   const loadingPromises = new Map();
   const visualManager = new window.MarioVisualManager();
   let hotelMarioVideoEngine = new window.MarioVideoEngine(7.05);
@@ -201,6 +202,7 @@
   // ---------- Lazy Multi-Character Voice Pack Loader (Morshu + All 8 TF2 Mercenaries) ----------
   async function ensureVoiceLoaded(speakerId) {
     const id = VOICE_CATALOG[speakerId] ? speakerId : "mario";
+    if (VOICE_CATALOG[id].type === "custom") return voicePacks.has(id);
     if (voicePacks.has(id) && visualManager.has(id)) return true;
     if (VOICE_CATALOG[id].type === "builtin") {
       return baseMediaReady;
@@ -926,12 +928,12 @@
     }
   });
 
-  // ---------- Multi-Mode Hub (Classic, YTP Maker, Lyric Replacer, Choicer Voicer) ----------
+  // ---------- Multi-Mode Hub (Classic, YTP Maker, Lyric Replacer, Choicer Voicer, Character Creator) ----------
   let activeMode = "classic";
   const modeControllers = new Map();
 
   function setMode(modeId) {
-    const valid = ["classic", "ytp", "lyrics", "choicer"];
+    const valid = ["classic", "ytp", "lyrics", "choicer", "creator"];
     if (!valid.includes(modeId)) modeId = "classic";
     if (activeMode === modeId) {
       closeAllMenus();
@@ -957,7 +959,8 @@
       classic: "Classic Line Maker",
       ytp: "YTP Maker & Editor",
       lyrics: "Lyric Replacer & MV",
-      choicer: "Choicer Voicer"
+      choicer: "Choicer Voicer",
+      creator: "Custom Character Creator"
     };
     if (badge) badge.textContent = modeId === "classic" ? "" : ("Mode: " + modeNames[modeId]);
     if (baseMediaReady) setStatus("");
@@ -971,6 +974,134 @@
   document.querySelectorAll("[data-mode]").forEach(btn => {
     btn.addEventListener("click", () => setMode(btn.getAttribute("data-mode")));
   });
+  const actOpenCreator = document.getElementById("act-open-creator");
+  if (actOpenCreator) {
+    actOpenCreator.addEventListener("click", () => setMode("creator"));
+  }
+
+  // ---------- Dynamic Custom Character Registry (Works Everywhere Except Online Multiplayer!) ----------
+  function refreshCustomVoiceMenus() {
+    // 1. Update top Voice dropdown menu
+    const slot = document.getElementById("voice-menu-custom-slot");
+    if (slot) {
+      if (customVoices.size === 0) {
+        slot.innerHTML = "";
+      } else {
+        let html = `<div class="menu-sep"></div><div class="menu-group-label">Custom Characters (Local Only)</div>`;
+        for (const cv of customVoices.values()) {
+          html += `<button class="menu-item" data-voice="${escapeHtml(cv.id)}" type="button">` +
+                  `<span class="check" data-vchk="${escapeHtml(cv.id)}"></span>` +
+                  `<span>${escapeHtml(cv.label)} (Custom)</span></button>`;
+        }
+        slot.innerHTML = html;
+        slot.querySelectorAll("[data-voice]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            closeAllMenus();
+            selectVoice(btn.getAttribute("data-voice"));
+          });
+        });
+      }
+    }
+
+    // 2. Update Settings Active Voice dropdown
+    const setVoiceSel = document.getElementById("set-voice");
+    if (setVoiceSel) {
+      const oldGroup = setVoiceSel.querySelector('optgroup[data-custom-group="1"]');
+      if (oldGroup) oldGroup.remove();
+      if (customVoices.size > 0) {
+        const og = document.createElement("optgroup");
+        og.label = "Custom Characters (Local Only)";
+        og.setAttribute("data-custom-group", "1");
+        for (const cv of customVoices.values()) {
+          const opt = document.createElement("option");
+          opt.value = cv.id;
+          opt.textContent = `${cv.label} (Custom — ${cv.wordCount || 0} words)`;
+          og.appendChild(opt);
+        }
+        setVoiceSel.appendChild(og);
+      }
+      setVoiceSel.value = settings.voice;
+    }
+
+    syncVoiceMenuChecks();
+    window.dispatchEvent(new CustomEvent("mariotalk:voiceschanged"));
+  }
+
+  function registerCustomVoice(spec) {
+    if (!spec || !spec.id || !spec.pcm || !spec.tokens) {
+      throw new Error("Invalid custom voice payload");
+    }
+    const id = spec.id;
+    const label = String(spec.label || id).trim();
+    const tag = String(spec.tag || id.replace(/^custom_/, "")).toLowerCase().replace(/[^a-z0-9_]/g, "");
+
+    // Dispose prior visual engine if overwriting an existing custom character
+    visualManager.unregister(id);
+
+    VOICE_CATALOG[id] = { label, type: "custom", isCustom: true, tag };
+    voicePacks.set(id, {
+      id,
+      pcm: spec.pcm,
+      sampleRate: spec.sampleRate || masterSampleRate,
+      baseF0: spec.baseF0 || 160,
+      utterances: spec.utterances || [],
+      tokens: spec.tokens || [],
+      isCustom: true
+    });
+
+    if (spec.visualKind === "images" && spec.imageEngine) {
+      visualManager.registerCustomImages(id, spec.imageEngine);
+    } else if (spec.videoEngine) {
+      visualManager.registerMp4(id, spec.videoEngine, spec.visuals || { idle: 0, visemes: { open: [0], closed: [0], round: [0], smile: [0] } }, 0, 0);
+    }
+
+    if (window.MarioG2P && window.MarioG2P.SPEAKER_ALIASES) {
+      window.MarioG2P.SPEAKER_ALIASES[id.toLowerCase()] = id;
+      if (tag && !window.MarioG2P.SPEAKER_ALIASES[tag]) {
+        window.MarioG2P.SPEAKER_ALIASES[tag] = id;
+      }
+      const labelKey = label.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (labelKey && !window.MarioG2P.SPEAKER_ALIASES[labelKey]) {
+        window.MarioG2P.SPEAKER_ALIASES[labelKey] = id;
+      }
+    }
+
+    customVoices.set(id, {
+      id,
+      label,
+      tag,
+      isCustom: true,
+      wordCount: spec.wordCount || 0,
+      tokenCount: (spec.tokens || []).length,
+      visualKind: spec.visualKind || "video",
+      videoBlobs: spec.videoBlobs || null
+    });
+
+    refreshCustomVoiceMenus();
+    if (activeMode === "classic" && settings.voice === id && !isPlaying) renderIdleFrame();
+  }
+
+  function unregisterCustomVoice(id) {
+    if (!customVoices.has(id)) return;
+    const info = customVoices.get(id);
+    customVoices.delete(id);
+    delete VOICE_CATALOG[id];
+    voicePacks.delete(id);
+    visualManager.unregister(id);
+
+    if (window.MarioG2P && window.MarioG2P.SPEAKER_ALIASES) {
+      for (const [k, v] of Object.entries(window.MarioG2P.SPEAKER_ALIASES)) {
+        if (v === id) delete window.MarioG2P.SPEAKER_ALIASES[k];
+      }
+    }
+    if (settings.voice === id) {
+      settings.voice = "mario";
+      saveSettings();
+    }
+    refreshCustomVoiceMenus();
+    if (activeMode === "classic" && !isPlaying) renderIdleFrame();
+    setStatus(`Removed custom character "${info.label}".`);
+  }
 
   async function ensureVoicesForScript(text, defaultVoice, allowTags = true) {
     const req = window.MarioG2P.getRequiredSpeakers(text, defaultVoice || settings.voice, allowTags);
@@ -998,7 +1129,8 @@
     return window.MarioSynth.synthesize(text, voicePacks, masterSampleRate, merged, null);
   }
 
-  function buildVoiceSelectOptionsHtml(selectedId = "mario") {
+  function buildVoiceSelectOptionsHtml(selectedId = "mario", opts = {}) {
+    const includeCustom = opts.includeCustom !== false;
     const groups = [
       { label: "Hotel Mario", ids: ["mario", "luigi"] },
       { label: "CD-i Zelda", ids: ["morshu", "king", "link", "gwonam", "ganon"] },
@@ -1009,9 +1141,19 @@
       { label: "Plants vs. Zombies", ids: ["zomboss"] },
       { label: "Team Fortress 2", ids: ["heavy", "soldier", "scout", "demoman", "engineer", "medic", "sniper", "spy"] }
     ];
+    if (includeCustom && customVoices.size > 0) {
+      groups.unshift({
+        label: "Custom Characters",
+        ids: Array.from(customVoices.keys())
+      });
+    }
     return groups.map(g =>
-      `<optgroup label="${g.label}">` +
-      g.ids.map(id => `<option value="${id}"${id === selectedId ? " selected" : ""}>${VOICE_CATALOG[id]?.label || id}</option>`).join("") +
+      `<optgroup label="${escapeHtml(g.label)}">` +
+      g.ids.map(id => {
+        const lbl = VOICE_CATALOG[id]?.label || id;
+        const suffix = VOICE_CATALOG[id]?.isCustom ? " (Custom)" : "";
+        return `<option value="${escapeHtml(id)}"${id === selectedId ? " selected" : ""}>${escapeHtml(lbl + suffix)}</option>`;
+      }).join("") +
       `</optgroup>`
     ).join("");
   }
@@ -1036,6 +1178,7 @@
     visualManager,
     masterSampleRate,
     getSettings: () => ({ ...settings }),
+    selectVoice,
     ensureAudioContext,
     decodeAudioArrayBuffer,
     decodeStereoAudioArrayBuffer,
@@ -1043,6 +1186,10 @@
     ensureVoicesForScript,
     synthesizeLine,
     buildVoiceSelectOptionsHtml,
+    registerCustomVoice,
+    unregisterCustomVoice,
+    getCustomVoices: () => Array.from(customVoices.values()),
+    isCustomVoice: (id) => !!(VOICE_CATALOG[id] && VOICE_CATALOG[id].isCustom),
     setStatus,
     setMode,
     getMode: () => activeMode,
@@ -1061,7 +1208,7 @@
   try {
     const qp = new URLSearchParams(window.location.search);
     const m = qp.get("mode");
-    if (m && ["classic", "ytp", "lyrics", "choicer"].includes(m)) {
+    if (m && ["classic", "ytp", "lyrics", "choicer", "creator"].includes(m)) {
       setTimeout(() => setMode(m), 50);
     }
   } catch (_) {}
