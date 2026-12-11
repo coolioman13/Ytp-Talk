@@ -204,20 +204,23 @@
       this.ready = false;
     }
 
-    async loadFromArrayBuffer(arrayBuffer, onProgress, minKeepSecOverride) {
+    async loadFromArrayBuffer(arrayBuffer, onProgress, minKeepSecOverride, opts = {}) {
       this.dispose();
       if (typeof minKeepSecOverride === "number") this.minKeepSec = minKeepSecOverride;
-      const blob = new Blob([arrayBuffer], { type: "video/mp4" });
+      const mime = opts.mimeType || "video/mp4";
+      const blob = new Blob([arrayBuffer], { type: mime });
       this.videoUrl = URL.createObjectURL(blob);
 
-      if (typeof VideoDecoder !== "undefined" && typeof EncodedVideoChunk !== "undefined") {
+      // For very long custom videos (>22 MB or >60s), instant native <video> seeking avoids GBs of bitmap RAM!
+      const preferVideoEl = !!opts.preferVideoEl || (opts.fastMode && arrayBuffer.byteLength > 22_000_000);
+      if (!preferVideoEl && typeof VideoDecoder !== "undefined" && typeof EncodedVideoChunk !== "undefined") {
         try {
-          await this._decodeWithWebCodecs(arrayBuffer, onProgress);
+          await this._decodeWithWebCodecs(arrayBuffer, onProgress, opts);
           this.mode = "webcodecs";
           this.ready = true;
           return { mode: "webcodecs", uniqueFrames: this.frames.length };
         } catch (err) {
-          console.warn("WebCodecs decode failed, falling back to <video>:", err);
+          console.warn("WebCodecs decode skipped/failed, falling back to <video>:", err);
         }
       }
 
@@ -227,10 +230,23 @@
       return { mode: "video", uniqueFrames: 0 };
     }
 
-    async _decodeWithWebCodecs(arrayBuffer, onProgress) {
+    async _decodeWithWebCodecs(arrayBuffer, onProgress, opts = {}) {
       const track = parseMp4VideoTrack(arrayBuffer);
-      this.width = track.width;
-      this.height = track.height;
+      // Long custom clips (>1800 frames / ~60s): fall back cleanly to lightweight <video> element
+      if (opts.fastMode && track.samples.length > 1800) {
+        throw new Error("Long custom clip -> using lightweight <video> seek mode");
+      }
+
+      // Downscale HD/1080p/720p custom frames to <= 480px wide so GPU RAM stays tiny (~15MB instead of 8GB!)
+      let dstW = track.width;
+      let dstH = track.height;
+      const maxW = opts.maxWidth || (opts.fastMode ? 480 : 640);
+      if (dstW > maxW) {
+        dstH = Math.max(16, Math.round((dstH * maxW) / dstW));
+        dstW = maxW;
+      }
+      this.width = dstW;
+      this.height = dstH;
 
       const diffW = 32, diffH = 24;
       const diffCanvas = document.createElement("canvas");
@@ -240,6 +256,9 @@
       let prevSmall = null;
 
       const minKeepSec = this.minKeepSec;
+      const minFrameStepSec = opts.fastMode ? 0.065 : 0;
+      const maxFrames = opts.maxFrames || (opts.fastMode ? 600 : 3000);
+      let lastKeptT = -1;
       const pendingBitmaps = [];
       let decodedCount = 0;
       const total = track.samples.length;
@@ -249,7 +268,11 @@
         output: (frame) => {
           decodedCount++;
           const t = frame.timestamp / 1_000_000;
-          if (t < minKeepSec) {
+          if (t < minKeepSec || (minFrameStepSec > 0 && lastKeptT >= 0 && (t - lastKeptT) < minFrameStepSec)) {
+            frame.close();
+            return;
+          }
+          if (pendingBitmaps.length >= maxFrames) {
             frame.close();
             return;
           }
@@ -263,11 +286,15 @@
                          Math.abs(cur[i + 1] - prevSmall[i + 1]) +
                          Math.abs(cur[i + 2] - prevSmall[i + 2]);
             }
-            if (diffSum / (diffW * diffH * 3) < 1.85) isUnique = false;
+            if (diffSum / (diffW * diffH * 3) < (opts.fastMode ? 2.4 : 1.85)) isUnique = false;
           }
           if (isUnique) {
             prevSmall = new Uint8ClampedArray(cur);
-            pendingBitmaps.push(createImageBitmap(frame).then(bitmap => {
+            lastKeptT = t;
+            const bmOpts = (dstW !== track.width || dstH !== track.height)
+              ? { resizeWidth: dstW, resizeHeight: dstH, resizeQuality: "medium" }
+              : undefined;
+            pendingBitmaps.push(createImageBitmap(frame, bmOpts).then(bitmap => {
               this.frames.push({ t, bitmap });
             }));
           }

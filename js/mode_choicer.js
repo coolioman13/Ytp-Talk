@@ -49,6 +49,8 @@
     { voice: "glados",   text: "Congratulations. The test results are back: you are a horrible person. Also there is cake." },
     { voice: "wheatley", text: "Hello! Look, I am not a moron! Could a moron punch you into this pit? Huh?" },
     { voice: "zomboss",  text: "Attention homeowners! We are coming for your brains, and also your free wifi password!" },
+    { voice: "papyrus",  text: "I'm going back to my puzzles now! They're pretty bonerific if I do say so myself, human!" },
+    { voice: "papyrus",  text: "You see, I actually like giraffes! Would you like to hang out sometime, you cool dude?" },
     { voice: "heavy",    text: "Who touched my gun?! Sandvich makes me strong, cry some more!" },
     { voice: "soldier",  text: "If fighting is sure to result in victory, then you must fight! Sun Tzu said that!" },
     { voice: "scout",    text: "Think fast chucklenuts! Grass grows, birds fly, and brother, I hurt people!" },

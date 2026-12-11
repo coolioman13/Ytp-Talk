@@ -159,6 +159,11 @@
             <span class="check" data-vchk="zomboss"></span><span>Dr. Zomboss</span>
           </button>
           <div class="menu-sep"></div>
+          <div class="menu-group-label">If Undertale Was Realistic</div>
+          <button class="menu-item" data-voice="papyrus" type="button">
+            <span class="check" data-vchk="papyrus"></span><span>Papyrus</span>
+          </button>
+          <div class="menu-sep"></div>
           <div class="menu-group-label">Team Fortress 2</div>
           <button class="menu-item" data-voice="heavy" type="button">
             <span class="check" data-vchk="heavy"></span><span>Heavy</span>
@@ -319,6 +324,9 @@
                 </optgroup>
                 <optgroup label="Plants vs. Zombies">
                   <option value="zomboss">Dr. Zomboss (159 words, 38/39 phs, synced footage)</option>
+                </optgroup>
+                <optgroup label="If Undertale Was Realistic">
+                  <option value="papyrus">Papyrus (113 words, 38/39 phs, synced footage)</option>
                 </optgroup>
                 <optgroup label="Team Fortress 2">
                   <option value="heavy">Heavy (TF2 — 392 words, 39/39 phonemes)</option>
@@ -667,10 +675,10 @@
 - Choicer Voicer: Singleplayer Mystery/Custom &amp; GitHub Pages Online P2P
   blind-surprise multiplayer with Signal Judges &amp; meme length limits
 - Custom Character Creator: Import video clips (recommended) or separate
-  audio + visuals, remove music, supply a word list, &amp; use everywhere
-  except Online Multiplayer (saved locally in IndexedDB)
+  audio + visuals, remove music, supply a word list (no timestamps!),
+  share via .zip, &amp; use everywhere except Online Multiplayer
 
-Included Characters (30 Voices):
+Included Characters (31 Voices):
 - Hotel Mario: Mario (Recommended), Luigi (synced footage)
 - CD-i Zelda: Morshu, King Harkinian (synced footage), Link, Gwonam, Ganon
 - Sonic (AoStH): Dr. Robotnik, Scratch, Grounder, Coconuts (synced footage)
@@ -678,6 +686,7 @@ Included Characters (30 Voices):
 - Left 4 Dead 2: Coach, Nick
 - Portal 2: Cave Johnson, GLaDOS, Wheatley
 - Plants vs. Zombies: Dr. Zomboss (synced footage)
+- If Undertale Was Realistic: Papyrus (synced footage)
 - Team Fortress 2: Heavy, Soldier, Scout, Demoman, Engineer,
   Medic, Sniper, Spy (clean studio lines + Meet the Team frames)
 - Lexicon: 125,965-word offline CMUDict + NRL G2P rules
@@ -686,8 +695,8 @@ Inline Director Tags:
   [mario] [luigi] [morshu] [king] [link] [gwonam] [ganon]
   [robotnik]/[eggman] [scratch] [grounder] [coconuts]
   [gman] [breen] [kleiner] [barney] [grigori] [coach] [nick]
-  [cave] [glados] [wheatley] [zomboss] [heavy] [soldier] [scout]
-  [demoman] [engineer] [medic] [sniper] [spy]
+  [cave] [glados] [wheatley] [zomboss] [papyrus] [heavy] [soldier] [scout]
+  [demoman] [engineer] [medic] [sniper] [spy] + custom [tag]s
   [pause:0.5]         - Custom pause in seconds
   ALL CAPS / *word*   - Emphasis pitch &amp; punch boost
   /P R IH1 N S EH0 S/ - Manual ARPAbet phonemes</div>
@@ -722,15 +731,15 @@ Inline Director Tags:
   <script src="lib/lame.min.js"></script>
   <script src="lib/mp4-muxer.js"></script>
   <script src="lib/peerjs.min.js"></script>
-  <script src="js/g2p.js?v=3"></script>
-  <script src="js/synth.js?v=3"></script>
-  <script src="js/video_engine.js?v=3"></script>
-  <script src="js/exporter.js?v=3"></script>
-  <script src="js/audio_sep.js?v=3"></script>
-  <script src="js/app.js?v=3"></script>
-  <script src="js/mode_ytp.js?v=3"></script>
-  <script src="js/mode_lyrics.js?v=3"></script>
-  <script src="js/mode_choicer.js?v=3"></script>
-  <script src="js/mode_creator.js?v=3"></script>
+  <script src="js/g2p.js?v=5"></script>
+  <script src="js/synth.js?v=5"></script>
+  <script src="js/video_engine.js?v=5"></script>
+  <script src="js/exporter.js?v=5"></script>
+  <script src="js/audio_sep.js?v=5"></script>
+  <script src="js/app.js?v=5"></script>
+  <script src="js/mode_ytp.js?v=5"></script>
+  <script src="js/mode_lyrics.js?v=5"></script>
+  <script src="js/mode_choicer.js?v=5"></script>
+  <script src="js/mode_creator.js?v=5"></script>
 </body>
 </html>

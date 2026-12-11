@@ -602,22 +602,25 @@
     }));
   }
 
-  // ---------- Lazy Client-Side Browser AI Whisper Auto-Lyric Detector (Works on GitHub Pages!) ----------
+  // ---------- Lazy Client-Side Browser AI Whisper (Works on GitHub Pages!) ----------
   let cachedTranscriber = null;
-  async function autoDetectLyricsAI(vocalPcm, sr, onProgress = null) {
-    // Resample mono vocals to 16kHz Float32 for Whisper
+
+  function resampleTo16k(pcm, sr) {
     const targetSr = 16000;
-    const outLen = Math.max(1, Math.round((vocalPcm.length * targetSr) / sr));
+    const outLen = Math.max(1, Math.round((pcm.length * targetSr) / sr));
     const pcm16 = new Float32Array(outLen);
-    const ratio = vocalPcm.length / outLen;
+    const ratio = pcm.length / outLen;
     for (let i = 0; i < outLen; i++) {
       const x = i * ratio;
       const i0 = Math.floor(x);
-      const i1 = Math.min(vocalPcm.length - 1, i0 + 1);
+      const i1 = Math.min(pcm.length - 1, i0 + 1);
       const f = x - i0;
-      pcm16[i] = vocalPcm[i0] * (1 - f) + vocalPcm[i1] * f;
+      pcm16[i] = pcm[i0] * (1 - f) + pcm[i1] * f;
     }
+    return pcm16;
+  }
 
+  async function ensureWhisperTranscriber(onProgress = null) {
     if (!cachedTranscriber) {
       if (onProgress) onProgress("Loading browser Whisper AI model (first time only ~40MB)...");
       const mod = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.0/dist/transformers.min.js");
@@ -635,9 +638,14 @@
         }
       );
     }
+    return cachedTranscriber;
+  }
 
+  async function autoDetectLyricsAI(vocalPcm, sr, onProgress = null) {
+    const pcm16 = resampleTo16k(vocalPcm, sr);
+    const pipe = await ensureWhisperTranscriber(onProgress);
     if (onProgress) onProgress("Transcribing vocals with timestamps...");
-    const result = await cachedTranscriber(pcm16, {
+    const result = await pipe(pcm16, {
       chunk_length_s: 28,
       stride_length_s: 4,
       return_timestamps: true
@@ -659,6 +667,727 @@
       return parseLrcOrPlain(result.text.trim(), phrases, vocalPcm.length / sr);
     }
     return lines;
+  }
+
+  // Word-level timestamp transcription for Custom Character Creator (uses Whisper word DTW timestamps!)
+  async function transcribeWordsAI(pcm, sr, onProgress = null) {
+    const pcm16 = resampleTo16k(pcm, sr);
+    const totalDur = pcm.length / sr;
+    const pipe = await ensureWhisperTranscriber(onProgress);
+    if (onProgress) onProgress("Detecting exact word timestamps with browser Whisper AI...");
+
+    let result;
+    let wordLevel = true;
+    try {
+      result = await pipe(pcm16, {
+        chunk_length_s: 28,
+        stride_length_s: 5,
+        return_timestamps: "word"
+      });
+    } catch (_) {
+      wordLevel = false;
+      result = await pipe(pcm16, {
+        chunk_length_s: 28,
+        stride_length_s: 5,
+        return_timestamps: true
+      });
+    }
+
+    const rawChunks = Array.isArray(result && result.chunks) ? result.chunks : [];
+    const words = [];
+    const sentenceChunks = [];
+    let curSent = null;
+
+    const pushWordsFromSpan = (text, t0, t1) => {
+      const toks = String(text || "").trim().replace(/\[[^\]]*\]|\([^)]*\)/g, " ").split(/\s+/).filter(Boolean);
+      if (!toks.length) return;
+      const cleanDur = Math.max(0.08, Math.min(t1 - t0, toks.length * 0.95));
+      if (toks.length === 1) {
+        const clean = toks[0].toLowerCase().replace(/[^a-z0-9']/g, "");
+        if (!clean) return;
+        const wEnd = Math.min(totalDur, Math.max(t0 + 0.06, Math.min(t1, t0 + 1.35)));
+        words.push({ text: toks[0], clean, start: +t0.toFixed(3), end: +wEnd.toFixed(3) });
+      } else {
+        const weights = toks.map(tk => Math.max(1, tk.replace(/[^a-zA-Z0-9]/g, "").length));
+        const totW = weights.reduce((a, b) => a + b, 0);
+        let acc = 0;
+        for (let i = 0; i < toks.length; i++) {
+          const w0 = t0 + (acc / totW) * cleanDur;
+          acc += weights[i];
+          const w1 = t0 + (acc / totW) * cleanDur;
+          const clean = toks[i].toLowerCase().replace(/[^a-z0-9']/g, "");
+          if (clean) {
+            words.push({ text: toks[i], clean, start: +w0.toFixed(3), end: +Math.min(totalDur, Math.max(w0 + 0.06, w1)).toFixed(3) });
+          }
+        }
+      }
+    };
+
+    for (const ch of rawChunks) {
+      const txt = (ch.text || "").trim();
+      if (!txt || /^\[.*\]$/.test(txt) || /^\(.*\)$/.test(txt)) continue;
+      const t0 = Array.isArray(ch.timestamp) && typeof ch.timestamp[0] === "number" ? Math.max(0, ch.timestamp[0]) : 0;
+      const t1 = Array.isArray(ch.timestamp) && typeof ch.timestamp[1] === "number" ? Math.min(totalDur, ch.timestamp[1]) : Math.min(totalDur, t0 + 0.45);
+      if (t1 <= t0 + 0.02) continue;
+
+      pushWordsFromSpan(txt, t0, t1);
+
+      // Group adjacent words into clean sentence utterances for UI display
+      if (!curSent || t0 - curSent.end > 0.65 || (curSent.end - curSent.start) > 6.5) {
+        curSent = { start: +t0.toFixed(2), end: +t1.toFixed(2), text: txt };
+        sentenceChunks.push(curSent);
+      } else {
+        curSent.end = +t1.toFixed(2);
+        curSent.text += " " + txt;
+      }
+    }
+
+    words.sort((a, b) => a.start - b.start);
+    return { words, chunks: sentenceChunks, wordLevel };
+  }
+
+  // ---------- Phonetic Fuzzy Semi-Global Dialogue Aligner (1-to-1, 1-to-2, 2-to-1 DP!) ----------
+  // Matches user-typed character dialogue (NO timestamps needed!) onto Whisper word timestamps,
+  // automatically skipping other characters' voices, SFX, and music with ZERO drift!
+  const PH_GROUPS = [
+    new Set(["P","B"]), new Set(["T","D","DX"]), new Set(["K","G"]),
+    new Set(["F","V","TH","DH"]), new Set(["S","Z","SH","ZH"]), new Set(["CH","JH"]),
+    new Set(["M","N","NG"]), new Set(["L","R","W","Y"]),
+    new Set(["AA","AO","AH","AW"]), new Set(["AE","EH","EY","AY"]),
+    new Set(["IH","IY","EY"]), new Set(["UH","UW","OW","OY"]), new Set(["ER","R"])
+  ];
+
+  function phSubCost(a, b) {
+    if (a === b) return 0;
+    for (let i = 0; i < PH_GROUPS.length; i++) {
+      if (PH_GROUPS[i].has(a) && PH_GROUPS[i].has(b)) return 0.35;
+    }
+    return 1.0;
+  }
+
+  function phoneticSimilarity(phsA, phsB, strA = "", strB = "") {
+    if (strA && strB && strA === strB) return 1.0;
+    const a = phsA || [];
+    const b = phsB || [];
+    const m = a.length, n = b.length;
+    if (!m && !n) return 0;
+    if (!m || !n) {
+      // Fallback string similarity if G2P empty
+      if (strA && strB && (strA.includes(strB) || strB.includes(strA))) return 0.72;
+      return 0;
+    }
+    const prev = new Float32Array(n + 1);
+    const cur = new Float32Array(n + 1);
+    for (let j = 0; j <= n; j++) prev[j] = j;
+    for (let i = 1; i <= m; i++) {
+      cur[0] = i;
+      for (let j = 1; j <= n; j++) {
+        const sub = prev[j - 1] + phSubCost(a[i - 1], b[j - 1]);
+        const del = prev[j] + 0.85;
+        const ins = cur[j - 1] + 0.85;
+        cur[j] = sub < del ? (sub < ins ? sub : ins) : (del < ins ? del : ins);
+      }
+      prev.set(cur);
+    }
+    const dist = prev[n];
+    const maxLen = Math.max(m, n);
+    let sim = Math.max(0, 1 - dist / maxLen);
+    // Boost strong spelling prefix/containment matches (e.g. "bonerific" vs "boneriffic")
+    if (strA && strB && strA.length >= 3 && strB.length >= 3) {
+      if (strA.startsWith(strB) || strB.startsWith(strA)) sim = Math.max(sim, 0.82);
+    }
+    return sim;
+  }
+
+  function alignUserDialogueToWords(userWordsRaw, clipWordsRaw, wordToPhsFn, opts = {}) {
+    // userWordsRaw: [{ raw, clean }] | clipWordsRaw: [{ text, clean, start, end }]
+    const toPhList = (clean) => {
+      try {
+        const arr = wordToPhsFn ? wordToPhsFn(clean) : [];
+        return (arr || []).map(x => typeof x === "string" ? x : x.ph);
+      } catch (_) { return []; }
+    };
+
+    const U = (userWordsRaw || []).map((u, idx) => {
+      const clean = (u.clean || String(u.raw || u).toLowerCase().replace(/[^a-z0-9']/g, ""));
+      const key = clean.replace(/'/g, "");
+      return { idx, raw: u.raw || u, clean, key, phs: toPhList(clean) };
+    }).filter(u => u.key.length > 0);
+
+    const W = (clipWordsRaw || []).map((w, idx) => {
+      const clean = (w.clean || String(w.text || "").toLowerCase().replace(/[^a-z0-9']/g, ""));
+      const key = clean.replace(/'/g, "");
+      return { idx, text: w.text || clean, clean, key, start: w.start, end: w.end, phs: toPhList(clean) };
+    }).filter(w => w.key.length > 0 && w.end > w.start);
+
+    const M = U.length, N = W.length;
+    if (!M || !N) return { aligned: [], matchedCount: 0, totalCount: M };
+
+    const COMMON_SHORT = new Set(["a","i","to","of","in","on","at","is","it","me","my","so","no","oh","be","we","he","do","go","up","the","and","for","you","are","not","but","was","all","can","had","her","his","one","our","out","its"]);
+
+    // Pair scoring helper: positive only for genuine exact or strong phonetic matches!
+    const scorePair = (uPhs, wPhs, uKey, wKey) => {
+      if (uKey === wKey) return COMMON_SHORT.has(uKey) ? 6.5 : (uKey.length <= 2 ? 7.5 : 12.5);
+      const sim = phoneticSimilarity(uPhs, wPhs, uKey, wKey);
+      if (sim >= 0.80) return 9.5 * sim;
+      if (sim >= 0.56) return 6.8 * sim;
+      if (sim >= 0.44 && Math.max(uKey.length, wKey.length) >= 5) return 3.6 * sim;
+      return -5.5;
+    };
+
+    // DP tables: rows = M+1 (user words), cols = N+1 (clip words)
+    // Moves:
+    //  1 = skip clip word W[j-1] (0 penalty! Effortlessly skips Sans/Frisk/music/other scenes!)
+    //  2 = skip user word U[i-1] (-1.6 penalty)
+    //  3 = 1-to-1 match U[i-1] <-> W[j-1]
+    //  4 = 1-to-2 match U[i-1] <-> W[j-2..j-1] (e.g. "Undyne" <-> "I'm dying", "nobody" <-> "no body", "capture" <-> "tap to"!)
+    //  5 = 2-to-1 match U[i-2..i-1] <-> W[j-1] (e.g. "no body" <-> "nobody"!)
+    const cols = N + 1;
+    const dp = new Float32Array((M + 1) * cols);
+    const bt = new Uint8Array((M + 1) * cols);
+
+    for (let i = 1; i <= M; i++) {
+      dp[i * cols] = -1.6 * i;
+      bt[i * cols] = 2;
+    }
+    for (let j = 1; j <= N; j++) {
+      dp[j] = 0; // Free start anywhere in clip!
+      bt[j] = 1;
+    }
+
+    for (let i = 1; i <= M; i++) {
+      const ui = U[i - 1];
+      const uPrev = i >= 2 ? U[i - 2] : null;
+      const rowOff = i * cols;
+      const prevRowOff = (i - 1) * cols;
+      const prev2RowOff = i >= 2 ? (i - 2) * cols : 0;
+
+      for (let j = 1; j <= N; j++) {
+        const wj = W[j - 1];
+
+        // 1. Skip clip word (ZERO penalty — skips other characters cleanly!)
+        let best = dp[rowOff + j - 1];
+        let bestMove = 1;
+
+        // 2. Skip user word
+        const skipU = dp[prevRowOff + j] - 1.6;
+        if (skipU > best) { best = skipU; bestMove = 2; }
+
+        // Continuity bonus if previous DP cell matched right before this clip word!
+        const prevBt = bt[prevRowOff + j - 1];
+        const contigBonus = (prevBt >= 3 && j >= 2 && (wj.start - W[j - 2].end) < 0.90) ? 2.4 : 0;
+
+        // 3. 1-to-1 match (with duration-plausibility guard so long words don't latch onto tiny 0.15s syllable shards!)
+        let s11 = scorePair(ui.phs, wj.phs, ui.key, wj.key);
+        if (s11 > 0) {
+          const wDur = wj.end - wj.start;
+          if (ui.phs.length >= 6 && wDur < ui.phs.length * 0.032) s11 -= 3.2;
+          const val = dp[prevRowOff + j - 1] + s11 + contigBonus;
+          if (val > best) { best = val; bestMove = 3; }
+        }
+
+        // 4. 1-to-2 match (1 user word == 2 adjacent Whisper words, e.g. "Undyne" <-> "I'm dying", "bonerific" <-> "bone rific")
+        if (j >= 2 && (wj.start - W[j - 2].end) < 0.48 && ui.key.length >= 4) {
+          const wPrev = W[j - 2];
+          const combStr = wPrev.key + wj.key;
+          const combPhs = wPrev.phs.concat(wj.phs);
+          const s12 = scorePair(ui.phs, combPhs, ui.key, combStr);
+          if (s12 >= 3.8) {
+            const pBt2 = bt[prevRowOff + j - 2];
+            const cBon = (pBt2 >= 3) ? 1.8 : 0;
+            const val = dp[prevRowOff + j - 2] + s12 + cBon + 1.1;
+            if (val > best) { best = val; bestMove = 4; }
+          }
+        }
+
+        // 6. 1-to-3 match (1 long/cartoon word split into 3 tokens by Whisper, e.g. "bonerific" <-> "bone er ific")
+        if (j >= 3 && (wj.start - W[j - 3].end) < 0.85 && ui.key.length >= 6) {
+          const w0 = W[j - 3], w1 = W[j - 2];
+          const combStr3 = w0.key + w1.key + wj.key;
+          const combPhs3 = w0.phs.concat(w1.phs, wj.phs);
+          const s13 = scorePair(ui.phs, combPhs3, ui.key, combStr3);
+          if (s13 >= 5.0) {
+            const pBt3 = bt[prevRowOff + j - 3];
+            const cBon = (pBt3 >= 3) ? 1.8 : 0;
+            const val = dp[prevRowOff + j - 3] + s13 + cBon + 1.5;
+            if (val > best) { best = val; bestMove = 6; }
+          }
+        }
+
+        // 5. 2-to-1 match (2 user words == 1 Whisper word, e.g. "no body" <-> "nobody")
+        if (uPrev && wj.key.length >= 4) {
+          const combU = uPrev.key + ui.key;
+          const combUPhs = uPrev.phs.concat(ui.phs);
+          const s21 = scorePair(combUPhs, wj.phs, combU, wj.key);
+          if (s21 >= 4.0) {
+            const val = dp[prev2RowOff + j - 1] + s21 + 0.8;
+            if (val > best) { best = val; bestMove = 5; }
+          }
+        }
+
+        dp[rowOff + j] = best;
+        bt[rowOff + j] = bestMove;
+      }
+    }
+
+    // Backtrack from best ending j (free end anywhere in clip!)
+    let bestJ = N;
+    let bestScore = dp[M * cols + N];
+    for (let j = 0; j < N; j++) {
+      if (dp[M * cols + j] > bestScore) {
+        bestScore = dp[M * cols + j];
+        bestJ = j;
+      }
+    }
+
+    const anchors = new Array(M).fill(null);
+    let ci = M, cj = bestJ;
+    while (ci > 0 && cj >= 0) {
+      const mv = bt[ci * cols + cj];
+      if (mv === 1) {
+        cj--;
+      } else if (mv === 2) {
+        ci--;
+      } else if (mv === 3) {
+        const w = W[cj - 1];
+        anchors[ci - 1] = { start: w.start, end: w.end, matched: true, conf: 1.0, matchedText: w.text };
+        ci--; cj--;
+      } else if (mv === 4) {
+        const w0 = W[cj - 2], w1 = W[cj - 1];
+        anchors[ci - 1] = { start: w0.start, end: w1.end, matched: true, conf: 0.92, matchedText: w0.text + " " + w1.text };
+        ci--; cj -= 2;
+      } else if (mv === 6) {
+        const w0 = W[cj - 3], w2 = W[cj - 1];
+        anchors[ci - 1] = { start: w0.start, end: w2.end, matched: true, conf: 0.90, matchedText: w0.text + " " + W[cj - 2].text + " " + w2.text };
+        ci--; cj -= 3;
+      } else if (mv === 5) {
+        const w = W[cj - 1];
+        const w1Len = Math.max(1, U[ci - 2].phs.length);
+        const w2Len = Math.max(1, U[ci - 1].phs.length);
+        const mid = w.start + (w.end - w.start) * (w1Len / (w1Len + w2Len));
+        anchors[ci - 2] = { start: w.start, end: mid, matched: true, conf: 0.9, matchedText: w.text };
+        anchors[ci - 1] = { start: mid, end: w.end, matched: true, conf: 0.9, matchedText: w.text };
+        ci -= 2; cj--;
+      } else {
+        break;
+      }
+    }
+
+    // Isolated Stop-Word Jump Guard:
+    // If a tiny common word ("a", "the", "you", "to") jumped alone into another character's line
+    // (>1.6s away from BOTH its left and right sentence neighbors), relocate it right next to its
+    // phrase neighbor if there's an exact match in W there, otherwise clear it so it won't pull in another voice!
+    for (let k = 0; k < M; k++) {
+      const a = anchors[k];
+      if (!a || !COMMON_SHORT.has(U[k].key)) continue;
+      const prevA = k > 0 ? anchors[k - 1] : null;
+      const nextA = k + 1 < M ? anchors[k + 1] : null;
+      const gapL = prevA ? (a.start - prevA.end) : 99;
+      const gapR = nextA ? (nextA.start - a.end) : 99;
+      if (gapL > 1.6 && gapR > 1.6) {
+        // Look for same word right beside nextA or prevA in W (within 1.0s)
+        let relocated = null;
+        if (nextA) {
+          const cand = W.find(w => w.key === U[k].key && w.end <= nextA.start + 0.08 && (nextA.start - w.end) < 0.95);
+          if (cand) relocated = { start: cand.start, end: cand.end, matched: true, conf: 0.95, matchedText: cand.text };
+        }
+        if (!relocated && prevA) {
+          const cand = W.find(w => w.key === U[k].key && w.start >= prevA.end - 0.08 && (w.start - prevA.end) < 0.95);
+          if (cand) relocated = { start: cand.start, end: cand.end, matched: true, conf: 0.95, matchedText: cand.text };
+        }
+        anchors[k] = relocated;
+      }
+    }
+
+    // Interpolate ONLY small gaps of unmatched words tightly sandwiched between two valid anchors!
+    // NEVER stretch across big multi-second gaps (other speakers / cut scenes)!
+    let i = 0;
+    while (i < M) {
+      if (anchors[i]) { i++; continue; }
+      let runEnd = i;
+      while (runEnd < M && !anchors[runEnd]) runEnd++;
+      const count = runEnd - i;
+      const leftA = i > 0 ? anchors[i - 1] : null;
+      const rightA = runEnd < M ? anchors[runEnd] : null;
+
+      if (leftA && rightA) {
+        const gap = rightA.start - leftA.end;
+        const maxReasonableGap = count * 1.15 + 0.55;
+        if (gap >= count * 0.08 && gap <= maxReasonableGap) {
+          const weights = [];
+          let totW = 0;
+          for (let k = i; k < runEnd; k++) {
+            const w = Math.max(1, U[k].phs.length);
+            weights.push(w);
+            totW += w;
+          }
+          let acc = 0;
+          for (let k = i; k < runEnd; k++) {
+            const s = leftA.end + (acc / totW) * gap;
+            acc += weights[k - i];
+            const e = leftA.end + (acc / totW) * gap;
+            anchors[k] = { start: +s.toFixed(3), end: +Math.max(s + 0.06, e).toFixed(3), matched: true, interpolated: true, conf: 0.6 };
+          }
+        }
+      }
+      i = runEnd;
+    }
+
+    // Build final aligned output with strict max-word-duration guard (prevents ANY word from swallowing a sentence!)
+    let matchedCount = 0;
+    const aligned = U.map((u, idx) => {
+      const a = anchors[idx];
+      if (!a) {
+        return { raw: u.raw, clean: u.clean, start: 0, end: 0, matched: false, interpolated: false, conf: 0 };
+      }
+      matchedCount++;
+      const maxWordDur = Math.min(1.55, Math.max(0.42, Math.max(2, u.phs.length) * 0.22));
+      let st = a.start;
+      let en = a.end;
+      if (en - st > maxWordDur) {
+        // Keep tight center-right portion (Whisper sometimes includes leading silence on phrase starts)
+        st = Math.max(st, en - maxWordDur);
+      }
+      return {
+        raw: u.raw,
+        clean: u.clean,
+        start: +st.toFixed(3),
+        end: +Math.max(st + 0.06, en).toFixed(3),
+        matched: true,
+        interpolated: !!a.interpolated,
+        conf: a.conf || 0.8
+      };
+    });
+
+    return { aligned, matchedCount, totalCount: M };
+  }
+
+  // ---------- Multi-Voice Speaker Clustering by Vocal Pitch (Separates High/Mid/Low Voices!) ----------
+  function clusterSpeechRegionsByVoice(regions, pcm, sr) {
+    if (!regions || !regions.length || !pcm || !pcm.length) return { clusters: [], assignments: [] };
+    const pt = extractPitchTrack(pcm, sr, 0.03);
+    const features = [];
+    for (let ri = 0; ri < regions.length; ri++) {
+      const r = regions[ri];
+      const f0 = Math.max(0, Math.floor(r.start / pt.hopSec));
+      const f1 = Math.min(pt.f0.length - 1, Math.ceil(r.end / pt.hopSec));
+      const vals = [];
+      for (let k = f0; k <= f1; k++) {
+        if (pt.f0[k] > 70 && pt.f0[k] < 540) vals.push(pt.f0[k]);
+      }
+      vals.sort((a, b) => a - b);
+      const medF0 = vals.length >= 2 ? vals[vals.length >> 1] : 0;
+      const logF0 = medF0 > 0 ? 12 * Math.log2(medF0 / 100) : null;
+      features.push({ ri, medF0, logF0 });
+    }
+
+    const valid = features.filter(f => f.logF0 !== null);
+    if (valid.length < 4) return { clusters: [], assignments: regions.map(() => 0) };
+
+    const logs = valid.map(v => v.logF0).sort((a, b) => a - b);
+    const spreadSemi = logs[Math.floor(logs.length * 0.90)] - logs[Math.floor(logs.length * 0.10)];
+    if (spreadSemi < 5.0) {
+      // Single consistent speaker voice!
+      const medHz = Math.round(100 * Math.pow(2, logs[logs.length >> 1] / 12));
+      return {
+        clusters: [{ id: 0, label: `Main Voice (~${medHz} Hz)`, medHz, count: regions.length }],
+        assignments: regions.map(() => 0)
+      };
+    }
+
+    // 2 or 3 clusters via 1D k-means in semitone space
+    const k = spreadSemi >= 10.5 && valid.length >= 9 ? 3 : 2;
+    let centers = [];
+    for (let c = 0; c < k; c++) {
+      centers.push(logs[Math.floor(((c + 0.5) / k) * logs.length)]);
+    }
+    const assign = new Int32Array(regions.length);
+    for (let iter = 0; iter < 12; iter++) {
+      const sums = new Float64Array(k);
+      const cnts = new Int32Array(k);
+      for (const f of features) {
+        if (f.logF0 === null) { assign[f.ri] = 0; continue; }
+        let bestC = 0, bestD = Infinity;
+        for (let c = 0; c < k; c++) {
+          const d = Math.abs(f.logF0 - centers[c]);
+          if (d < bestD) { bestD = d; bestC = c; }
+        }
+        assign[f.ri] = bestC;
+        sums[bestC] += f.logF0;
+        cnts[bestC]++;
+      }
+      for (let c = 0; c < k; c++) {
+        if (cnts[c] > 0) centers[c] = sums[c] / cnts[c];
+      }
+    }
+
+    // Sort clusters from highest pitch to lowest pitch for super intuitive labels (e.g. Papyrus High vs Sans Low!)
+    const order = centers.map((val, idx) => ({ idx, val })).sort((a, b) => b.val - a.val);
+    const remap = new Int32Array(k);
+    order.forEach((o, newIdx) => { remap[o.idx] = newIdx; });
+    const finalAssign = Array.from(assign, a => remap[a]);
+    const names = k === 3 ? ["High Voice", "Mid Voice", "Low Voice"] : ["High Voice", "Low Voice"];
+    const clusters = order.map((o, newIdx) => {
+      const medHz = Math.round(100 * Math.pow(2, o.val / 12));
+      const count = finalAssign.filter(a => a === newIdx).length;
+      const sampleRegion = regions[finalAssign.indexOf(newIdx)] || null;
+      return { id: newIdx, label: `${names[newIdx]} (~${medHz} Hz)`, medHz, count, sampleRegion };
+    }).filter(c => c.count > 0);
+
+    return { clusters, assignments: finalAssign };
+  }
+
+  // ---------- 5ms Acoustic Viterbi Phoneme Forced Aligner (Locks Every Vowel/Fricative/Stop to Real Audio!) ----------
+  const ALN_VOWELS = new Set(["AA","AE","AH","AO","AW","AY","EH","ER","EY","IH","IY","OW","OY","UH","UW"]);
+  const ALN_DIPHTH = new Set(["AW","AY","EY","OW","OY"]);
+  const ALN_SONORANT = new Set(["M","N","NG","L","R","W","Y"]);
+  const ALN_UNV_FRIC = new Set(["S","SH","F","TH","HH"]);
+  const ALN_V_FRIC = new Set(["Z","ZH","V","DH"]);
+  const ALN_STOPS = new Set(["P","B","T","D","K","G"]);
+  const ALN_AFFRIC = new Set(["CH","JH"]);
+
+  function alignPhonemesAcoustically(pcm, sr, wordStart, wordEnd, phonemes) {
+    const K = phonemes ? phonemes.length : 0;
+    if (!K) return [];
+    const totalDur = Math.max(0.03, wordEnd - wordStart);
+    if (!pcm || !pcm.length || K === 1 || totalDur < 0.045) {
+      return phonemes.map((p, i) => ({
+        t0: wordStart + (i / K) * totalDur,
+        t1: wordStart + ((i + 1) / K) * totalDur,
+        acousticQ: 0.72
+      }));
+    }
+
+    const hopSec = 0.005; // 5ms = 200 fps precision!
+    const hop = Math.max(32, Math.round(sr * hopSec));
+    const win = Math.max(hop * 2, Math.round(sr * 0.014));
+    const s0 = Math.max(0, Math.floor(wordStart * sr));
+    const s1 = Math.min(pcm.length, Math.ceil(wordEnd * sr));
+    const T = Math.max(K + 1, Math.floor((s1 - s0) / hop));
+    if (T <= K + 1 || T > 450) {
+      // Fallback weight-proportional if ultra-short or >2.25s
+      const ws = phonemes.map(p => ALN_DIPHTH.has(p.ph) ? 1.6 : (ALN_VOWELS.has(p.ph) ? 1.35 : (ALN_STOPS.has(p.ph) ? 0.45 : 0.72)));
+      const sw = ws.reduce((a, b) => a + b, 0);
+      let acc = 0;
+      return phonemes.map((p, i) => {
+        const a = wordStart + (acc / sw) * totalDur;
+        acc += ws[i];
+        const b = wordStart + (acc / sw) * totalDur;
+        return { t0: a, t1: b, acousticQ: 0.65 };
+      });
+    }
+
+    // Extract 5ms acoustic features: relE, lowRatio (<=1200Hz), zcr, flux
+    const rmsArr = new Float32Array(T);
+    const lowRat = new Float32Array(T);
+    const zcrArr = new Float32Array(T);
+    const lpAlpha = Math.min(0.45, (2 * Math.PI * 1200) / (sr + 2 * Math.PI * 1200));
+
+    for (let t = 0; t < T; t++) {
+      const iStart = s0 + t * hop;
+      const iEnd = Math.min(pcm.length, iStart + win);
+      const cnt = Math.max(1, iEnd - iStart);
+      let eTot = 0, eLow = 0, zc = 0;
+      let lp = pcm[iStart] || 0;
+      let prev = lp;
+      for (let i = iStart; i < iEnd; i++) {
+        const x = pcm[i];
+        lp += lpAlpha * (x - lp);
+        eTot += x * x;
+        eLow += lp * lp;
+        if (i > iStart && ((x >= 0) !== (prev >= 0))) zc++;
+        prev = x;
+      }
+      rmsArr[t] = Math.sqrt(eTot / cnt);
+      lowRat[t] = eTot > 1e-10 ? Math.min(1, eLow / eTot) : 0.5;
+      zcrArr[t] = zc / cnt;
+    }
+
+    const sortedRms = Array.from(rmsArr).sort((a, b) => a - b);
+    const refRms = Math.max(0.015, sortedRms[Math.floor(T * 0.88)] || 0.05);
+    const relE = new Float32Array(T);
+    const flux = new Float32Array(T);
+    for (let t = 0; t < T; t++) {
+      relE[t] = Math.min(1.6, rmsArr[t] / refRms);
+      flux[t] = t > 0 ? Math.max(0, relE[t] - relE[t - 1]) : relE[t];
+    }
+
+    // Expected cumulative proportional center for each phoneme (gentle positional anchor)
+    const expW = phonemes.map((p, i) => {
+      let w = 0.68;
+      if (ALN_DIPHTH.has(p.ph)) w = 1.65;
+      else if (ALN_VOWELS.has(p.ph)) w = p.st === 1 ? 1.48 : 1.15;
+      else if (ALN_UNV_FRIC.has(p.ph) || ALN_AFFRIC.has(p.ph)) w = 0.85;
+      else if (ALN_STOPS.has(p.ph)) w = 0.48;
+      if (i === K - 1 && ALN_VOWELS.has(p.ph)) w *= 1.15;
+      return w;
+    });
+    const totExpW = expW.reduce((a, b) => a + b, 0);
+    const expCenter = new Float32Array(K);
+    let accW = 0;
+    for (let p = 0; p < K; p++) {
+      expCenter[p] = ((accW + expW[p] * 0.5) / totExpW) * T;
+      accW += expW[p];
+    }
+
+    // Acoustic emission score for placing phoneme p at frame t
+    const emit = new Float32Array(K * T);
+    for (let p = 0; p < K; p++) {
+      const ph = phonemes[p].ph;
+      const isVow = ALN_VOWELS.has(ph);
+      const isSon = ALN_SONORANT.has(ph);
+      const isUF = ALN_UNV_FRIC.has(ph);
+      const isVF = ALN_V_FRIC.has(ph);
+      const isStop = ALN_STOPS.has(ph);
+      const isAff = ALN_AFFRIC.has(ph);
+      const rowOff = p * T;
+      const ctr = expCenter[p];
+      const posTol = Math.max(6, T * 0.28);
+
+      for (let t = 0; t < T; t++) {
+        const e = relE[t];
+        const lr = lowRat[t];
+        const z = zcrArr[t];
+        const fl = flux[t];
+        let sc = 0;
+
+        if (isVow) {
+          // Vowels: strong energy + strong low-band periodicity + low ZCR
+          sc = (e >= 0.22 ? 1.45 * Math.min(1.1, e) : -1.8) + (lr - 0.45) * 1.9 - Math.max(0, z - 0.13) * 8.0;
+        } else if (isSon) {
+          // Nasals/Liquids/Glides: medium-high energy + very high low-band + low ZCR
+          sc = (e >= 0.10 ? 0.95 * Math.min(1.0, e) : -1.1) + (lr - 0.55) * 2.1 - Math.max(0, z - 0.11) * 7.5;
+        } else if (isUF) {
+          // Unvoiced Fricatives (S, SH, F, TH, HH): high ZCR + low low-band + non-zero hiss
+          sc = (e >= 0.03 ? 0.55 : -0.9) + Math.min(1.6, z * 7.5) + (0.58 - lr) * 2.2 - (e > 0.75 && lr > 0.72 ? 1.8 : 0);
+        } else if (isVF) {
+          // Voiced Fricatives (Z, ZH, V, DH): moderate energy + moderate ZCR
+          sc = (e >= 0.06 ? 0.65 : -0.9) + Math.min(1.0, z * 4.5) + (0.65 - Math.abs(lr - 0.48)) * 1.1;
+        } else if (isAff) {
+          // Affricates (CH, JH): burst flux + high ZCR
+          sc = (e >= 0.05 ? 0.5 : -0.7) + fl * 2.2 + Math.min(1.3, z * 6.0) + (0.55 - lr) * 1.5;
+        } else if (isStop) {
+          // Stops (P, B, T, D, K, G): closure dip OR sharp release burst, NOT sustained vowel middle
+          const burstBonus = fl > 0.14 ? 1.65 : 0;
+          const closureBonus = e < 0.26 ? 0.85 : -0.55;
+          sc = burstBonus + closureBonus + (0.62 - lr) * 0.9;
+        }
+
+        // Gentle positional prior keeps phonemes well-ordered without preventing acoustic snapping!
+        const dist = (t - ctr) / posTol;
+        sc -= 0.45 * dist * dist;
+        emit[rowOff + t] = sc;
+      }
+    }
+
+    // Monotonic Viterbi DP over states 0..K-1 across frames 0..T-1
+    // Enforces minimum frame dwell per phoneme via standard segment DP!
+    const NEG_INF = -1e15;
+    // Prefix sums of emit[p][0..T] for O(1) segment score!
+    const pref = new Float32Array(K * (T + 1));
+    for (let p = 0; p < K; p++) {
+      const rE = p * T;
+      const rP = p * (T + 1);
+      for (let t = 0; t < T; t++) pref[rP + t + 1] = pref[rP + t] + emit[rE + t];
+    }
+
+    const minF = new Int32Array(K);
+    const maxF = new Int32Array(K);
+    let minSum = 0;
+    for (let p = 0; p < K; p++) {
+      const isV = ALN_VOWELS.has(phonemes[p].ph);
+      minF[p] = isV ? 4 : 2;
+      maxF[p] = isV ? 60 : 28;
+      minSum += minF[p];
+    }
+    if (minSum > T) {
+      for (let p = 0; p < K; p++) minF[p] = 1;
+    }
+
+    const dp = new Float32Array(K * (T + 1));
+    const back = new Int32Array(K * (T + 1));
+    dp.fill(NEG_INF);
+
+    // Base case: phoneme 0 spans [0..t)
+    for (let t = minF[0]; t <= Math.min(T, maxF[0]); t++) {
+      dp[t] = pref[t];
+      back[t] = 0;
+    }
+
+    for (let p = 1; p < K; p++) {
+      const rDP = p * (T + 1);
+      const prevDP = (p - 1) * (T + 1);
+      const rPref = p * (T + 1);
+      const mn = minF[p], mx = maxF[p];
+      for (let t = mn; t <= T; t++) {
+        let best = NEG_INF, bestS = -1;
+        const sLo = Math.max(0, t - mx);
+        const sHi = t - mn;
+        for (let s = sLo; s <= sHi; s++) {
+          const prevVal = dp[prevDP + s];
+          if (prevVal <= NEG_INF * 0.5) continue;
+          const val = prevVal + (pref[rPref + t] - pref[rPref + s]);
+          if (val > best) { best = val; bestS = s; }
+        }
+        dp[rDP + t] = best;
+        back[rDP + t] = bestS;
+      }
+    }
+
+    // Backtrack exact frame boundaries!
+    const bounds = new Int32Array(K + 1);
+    bounds[K] = T;
+    let curT = T;
+    let validPath = dp[(K - 1) * (T + 1) + T] > NEG_INF * 0.5;
+    if (validPath) {
+      for (let p = K - 1; p >= 0; p--) {
+        const s = back[p * (T + 1) + curT];
+        if (s < 0) { validPath = false; break; }
+        bounds[p] = s;
+        curT = s;
+      }
+    }
+    if (!validPath) {
+      // Safe proportional fallback if totalDur > sum(maxF)
+      let acc = 0;
+      for (let p = 0; p < K; p++) {
+        bounds[p] = Math.round((acc / totExpW) * T);
+        acc += expW[p];
+      }
+      bounds[K] = T;
+    }
+
+    // Compute exact timestamps + per-phoneme Acoustic Clarity Score!
+    const out = [];
+    for (let p = 0; p < K; p++) {
+      const f0 = bounds[p];
+      const f1 = Math.max(f0 + 1, bounds[p + 1]);
+      const t0 = wordStart + f0 * hopSec;
+      const t1 = Math.min(wordEnd, Math.max(t0 + 0.02, wordStart + f1 * hopSec));
+      let sumE = 0, sumLR = 0, sumZ = 0;
+      const cnt = Math.max(1, f1 - f0);
+      for (let f = f0; f < f1 && f < T; f++) {
+        sumE += relE[f];
+        sumLR += lowRat[f];
+        sumZ += zcrArr[f];
+      }
+      const avgE = sumE / cnt;
+      const avgLR = sumLR / cnt;
+      const avgZ = sumZ / cnt;
+      const ph = phonemes[p].ph;
+
+      let q = 0.72;
+      if (ALN_VOWELS.has(ph)) {
+        // Real vowel must have energy + low-band harmonic content (NOT hiss or silence!)
+        q = avgE < 0.08 ? 0.12 : Math.max(0.20, Math.min(0.98, 0.45 + Math.min(0.32, avgE * 0.45) + (avgLR - 0.35) * 0.45 - Math.max(0, avgZ - 0.16) * 2.0));
+      } else if (ALN_UNV_FRIC.has(ph)) {
+        q = avgE < 0.02 ? 0.18 : Math.max(0.28, Math.min(0.96, 0.55 + Math.min(0.30, avgZ * 2.0) + (0.65 - avgLR) * 0.35));
+      } else {
+        q = avgE < 0.03 ? 0.25 : Math.max(0.32, Math.min(0.95, 0.58 + Math.min(0.30, avgE * 0.45)));
+      }
+      out.push({ t0: +t0.toFixed(4), t1: +t1.toFixed(4), acousticQ: +q.toFixed(2) });
+    }
+    return out;
   }
 
   // ---------- Authentic "The Choicer Voicer" Signal-Analyzer Tone Match Judge ----------
@@ -830,6 +1559,11 @@
     searchLyricsByName,
     parseLrcOrPlain,
     autoDetectLyricsAI,
+    transcribeWordsAI,
+    phoneticSimilarity,
+    alignUserDialogueToWords,
+    clusterSpeechRegionsByVoice,
+    alignPhonemesAcoustically,
     computeToneMatchScore
   };
 })(window);

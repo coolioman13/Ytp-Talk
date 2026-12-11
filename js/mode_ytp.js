@@ -19,7 +19,8 @@
     { id: "src_morshu",      label: "Morshu (CD-i)",     url: "./videoplayback (11).mp4" },
     { id: "src_king",        label: "King Harkinian",    url: "./assets/king/video.mp4" },
     { id: "src_robotnik",    label: "Dr. Robotnik",      url: "./assets/robotnik/video.mp4" },
-    { id: "src_zomboss",     label: "Dr. Zomboss",       url: "./assets/zomboss/video.mp4" }
+    { id: "src_zomboss",     label: "Dr. Zomboss",       url: "./assets/zomboss/video.mp4" },
+    { id: "src_papyrus",     label: "Papyrus (Undertale)", url: "./assets/papyrus/video.mp4" }
   ];
 
   let mounted = false;

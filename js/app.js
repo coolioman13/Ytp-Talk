@@ -30,6 +30,7 @@
     glados:   { label: "GLaDOS",            type: "pack", corpusUrl: "./assets/valve/glados_corpus.json" },
     wheatley: { label: "Wheatley",          type: "pack", corpusUrl: "./assets/valve/wheatley_corpus.json" },
     zomboss:  { label: "Dr. Zomboss",       type: "pack", corpusUrl: "./assets/zomboss/corpus.json" },
+    papyrus:  { label: "Papyrus (Realistic Undertale)", type: "pack", corpusUrl: "./assets/papyrus/corpus.json" },
     heavy:    { label: "Heavy",             type: "pack", corpusUrl: "./assets/tf2/heavy_corpus.json" },
     soldier:  { label: "Soldier",           type: "pack", corpusUrl: "./assets/tf2/soldier_corpus.json" },
     scout:    { label: "Scout",             type: "pack", corpusUrl: "./assets/tf2/scout_corpus.json" },
@@ -1139,6 +1140,7 @@
       { label: "Left 4 Dead 2", ids: ["coach", "nick"] },
       { label: "Portal 2", ids: ["cave", "glados", "wheatley"] },
       { label: "Plants vs. Zombies", ids: ["zomboss"] },
+      { label: "If Undertale Was Realistic", ids: ["papyrus"] },
       { label: "Team Fortress 2", ids: ["heavy", "soldier", "scout", "demoman", "engineer", "medic", "sniper", "spy"] }
     ];
     if (includeCustom && customVoices.size > 0) {

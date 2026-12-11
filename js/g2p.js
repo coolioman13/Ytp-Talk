@@ -117,7 +117,12 @@
     "medkit": "M EH1 D K IH2 T",
     "zomboss": "Z AA1 M B AO2 S",
     "zombox": "Z AA1 M B AA2 K S",
-    "zombomb": "Z AA1 M B AA2 M"
+    "zombomb": "Z AA1 M B AA2 M",
+    "papyrus": "P AH0 P AY1 R AH0 S",
+    "undyne": "AH0 N D AY1 N",
+    "bonerific": "B OW1 N ER0 IH2 F IH0 K",
+    "undertale": "AH1 N D ER0 T EY2 L",
+    "sans": "S AE1 N Z"
   };
 
   function lookupExact(word) {
@@ -388,8 +393,8 @@
         if (p) out.push(p);
       }
     };
-    const isV = (c) => "aeiouy".includes(c || "");
-    const isFrontV = (c) => "eiy".includes(c || "");
+    const isV = (c) => !!c && "aeiouy".includes(c);
+    const isFrontV = (c) => !!c && "eiy".includes(c);
     let i = 0;
     const n = w.length;
     while (i < n) {
@@ -472,6 +477,7 @@
         case "u": push(magicE ? "UW1" : "AH1"); break;
         case "y":
           if (i === 0) push("Y");
+          else if (magicE) push("AY1");
           else if (i + 1 === n) push(n <= 3 ? "AY1" : "IY0");
           else push("IH1");
           break;
@@ -537,6 +543,7 @@
     "cave": "cave", "cavejohnson": "cave", "johnson": "cave",
     "glados": "glados", "wheatley": "wheatley",
     "zomboss": "zomboss", "drzomboss": "zomboss", "edgar": "zomboss",
+    "papyrus": "papyrus", "pap": "papyrus",
     "heavy": "heavy", "hwguy": "heavy",
     "soldier": "soldier", "scout": "scout",
     "demoman": "demoman", "demo": "demoman",
@@ -544,22 +551,24 @@
     "medic": "medic", "sniper": "sniper", "spy": "spy"
   };
 
-  const SPEAKER_TAG_RE = new RegExp(
-    "\\[(" + Object.keys(SPEAKER_ALIASES).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + "|pause\\s*:\\s*[\\d.]+)\\]",
-    "gi"
-  );
+  function getSpeakerTagRegex() {
+    return new RegExp(
+      "\\[(" + Object.keys(SPEAKER_ALIASES).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + "|pause\\s*:\\s*[\\d.]+)\\]",
+      "gi"
+    );
+  }
 
   // ---------- Full Dialogue Script Parser ----------
   // Supports:
   //  - Normal prose & punctuation (. ? ! , ; : ... newlines)
   //  - ALL CAPS or *word* emphasis
-  //  - Inline tags: [mario], [robotnik]/[eggman], [king], [link], [gwonam], [ganon], [gman], [breen], [kleiner], [barney], [grigori], [coach], [nick], [cave], [glados], [wheatley], [heavy], etc., [pause:0.5]
+  //  - Inline tags: [mario], [robotnik]/[eggman], [king], [link], [gwonam], [ganon], [gman], [breen], [kleiner], [barney], [grigori], [coach], [nick], [cave], [glados], [wheatley], [zomboss], [papyrus], [heavy], custom [tag]s, [pause:0.5]
   //  - Raw ARPAbet override: /P R IH1 N S EH0 S/
   function parseScript(rawText, defaultSpeaker, allowSpeakerTags) {
     ensureDict();
     const items = [];
     const placeholders = [];
-    let masked = rawText.replace(SPEAKER_TAG_RE, (m) => {
+    let masked = rawText.replace(getSpeakerTagRegex(), (m) => {
       const idx = placeholders.length;
       placeholders.push(m);
       return ` __TAG${idx}__ `;

@@ -37,9 +37,13 @@
   let usingSeparatedVocals = false;
 
   // Detected speech regions (user can click on waveform to exclude unwanted regions!)
-  let speechRegions = [];   // [{ id, start, end, excluded }]
+  let speechRegions = [];   // [{ id, start, end, excluded, clusterId }]
+  let voiceClusters = [];   // [{ id, label, medHz, count, sampleRegion }]
+  let activeVoiceCluster = -1; // -1 = All Voices
+  // Cached browser Whisper word-level transcript for the current working audio
+  let cachedWhisper = null; // { audioKey, words, chunks }
   // Aligned word items (user can audition, tweak Start/End, or exclude individual words!)
-  let alignedWords = [];    // [{ idx, word, cleanWord, phonemes, start, end, excluded, f0, q }]
+  let alignedWords = [];    // [{ idx, word, cleanWord, phonemes, start, end, excluded, unmatched, f0, q }]
   // Built corpus ready for testing & saving
   let builtCorpus = null;   // { tokens, utterances, baseF0, visuals, wordCount }
 
@@ -222,7 +226,7 @@
         try {
           const ab = await vc.blob.arrayBuffer();
           const eng = new window.MarioVideoEngine(0);
-          await eng.loadFromArrayBuffer(ab, null, 0);
+          await eng.loadFromArrayBuffer(ab, null, 0, { fastMode: true, mimeType: vc.blob.type || "video/mp4" });
           clipEntries.push({ startSec: vc.startSec || 0, endSec: vc.endSec || 10, engine: eng });
         } catch (err) {
           console.warn("Could not restore custom video clip:", err);
@@ -324,18 +328,86 @@
     for (let i = 0; i < totalSamples; i++) workPcm[i] = 0.5 * (origPcmL[i] + origPcmR[i]);
     workDuration = totalSamples / sr;
     usingSeparatedVocals = false;
+    cachedWhisper = null;
+    activeVoiceCluster = -1;
 
     detectSpeechRegionsFromAudio();
     updateCreatorStatus();
   }
 
+  function getWorkAudioKey() {
+    if (!workPcm || !workPcm.length) return "";
+    const n = workPcm.length;
+    const s1 = Math.round((workPcm[n >> 2] || 0) * 10000);
+    const s2 = Math.round((workPcm[n >> 1] || 0) * 10000);
+    const s3 = Math.round((workPcm[(n * 3) >> 2] || 0) * 10000);
+    return `${n}_${usingSeparatedVocals ? 1 : 0}_${s1}_${s2}_${s3}`;
+  }
+
+  function renderVoiceFilterChips() {
+    const bar = document.getElementById("cc-speaker-bar");
+    if (!bar) return;
+    if (!workPcm || !voiceClusters.length) {
+      bar.style.display = "none";
+      bar.innerHTML = "";
+      return;
+    }
+    bar.style.display = "flex";
+    if (voiceClusters.length === 1) {
+      bar.innerHTML = `<span style="font-size:11px;color:#155724;font-weight:600">Detected Voice: ${escapeHtml(voiceClusters[0].label)} (${speechRegions.length} talking segments)</span>`;
+      return;
+    }
+
+    let html = `<span style="font-size:11px;font-weight:600;color:#1f4f82">Multi-Voice Filter:</span>`;
+    html += `<button class="qt-mini-btn${activeVoiceCluster === -1 ? " primary" : ""}" data-vcluster="-1" type="button">All Voices (${speechRegions.length})</button>`;
+    for (const c of voiceClusters) {
+      html += `<span style="display:inline-flex;align-items:center;gap:2px">` +
+        `<button class="qt-mini-btn${activeVoiceCluster === c.id ? " primary" : ""}" data-vcluster="${c.id}" type="button" title="Keep ONLY this voice & exclude other voices">${escapeHtml(c.label)} (${c.count})</button>` +
+        `<button class="qt-mini-btn" data-vpreview="${c.id}" type="button" title="Hear a sample of this voice">&#9654;</button>` +
+        `</span>`;
+    }
+    bar.innerHTML = html;
+
+    bar.querySelectorAll("[data-vcluster]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeVoiceCluster = parseInt(btn.getAttribute("data-vcluster"), 10);
+        for (const r of speechRegions) {
+          r.excluded = (activeVoiceCluster !== -1 && r.clusterId !== activeVoiceCluster);
+        }
+        renderVoiceFilterChips();
+        drawWaveform();
+        updateRegionInfoText();
+      });
+    });
+    bar.querySelectorAll("[data-vpreview]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const cid = parseInt(btn.getAttribute("data-vpreview"), 10);
+        const cl = voiceClusters.find(x => x.id === cid);
+        if (cl && cl.sampleRegion) {
+          const r = cl.sampleRegion;
+          playPcmSlice(getPolishedWorkingPcm(), workSr, r.start, Math.min(r.end, r.start + 3.0));
+        }
+      });
+    });
+  }
+
+  function updateRegionInfoText() {
+    const regInfo = document.getElementById("cc-region-info");
+    if (!regInfo) return;
+    const activeCnt = speechRegions.filter(r => !r.excluded).length;
+    regInfo.textContent = `${activeCnt}/${speechRegions.length} active talking regions (click green/red to toggle)`;
+  }
+
   function detectSpeechRegionsFromAudio() {
     if (!workPcm || !workPcm.length) {
       speechRegions = [];
+      voiceClusters = [];
+      renderVoiceFilterChips();
       drawWaveform();
       return;
     }
-    const dbThresh = parseFloat(document.getElementById("cc-sil-db")?.value ?? -26);
+    // Sensitivity slider: -40 (very sensitive) .. -12 (strict), mapped cleanly onto adaptive noise-floor-to-p90 range!
+    const dbSlider = parseFloat(document.getElementById("cc-sil-db")?.value ?? -24);
     const minGapSec = parseFloat(document.getElementById("cc-min-gap")?.value ?? 0.22);
     const trimStart = Math.max(0, parseFloat(document.getElementById("cc-trim-start")?.value) || 0);
     const trimEndRaw = parseFloat(document.getElementById("cc-trim-end")?.value) || 0;
@@ -343,9 +415,12 @@
 
     const hopSec = 0.015;
     const { env } = window.MarioAudioSep.computeVoiceBandEnvelope(workPcm, workSr, hopSec);
-    let peak = 0;
-    for (let i = 0; i < env.length; i++) if (env[i] > peak) peak = env[i];
-    const relThresh = Math.max(0.008, peak * Math.pow(10, dbThresh / 20));
+    const sorted = Array.from(env).sort((a, b) => a - b);
+    const floor = sorted[Math.floor(sorted.length * 0.12)] || 0;
+    const p90 = sorted[Math.floor(sorted.length * 0.90)] || 0.08;
+    // Map slider [-40..-12] -> adaptive fraction [0.06 .. 0.45] between noise floor & p90 vocal loudness!
+    const sensFrac = Math.max(0.05, Math.min(0.55, 0.06 + ((dbSlider + 40) / 28) * 0.36));
+    const relThresh = Math.max(0.010, floor + (p90 - floor) * sensFrac);
 
     const prevExcluded = speechRegions.filter(r => r.excluded);
     const regions = [];
@@ -365,9 +440,9 @@
           const eIdx = i - silFrames;
           const st = Math.max(trimStart, s0 * hopSec - 0.02);
           const en = Math.min(trimEnd, (eIdx + 1) * hopSec + 0.02);
-          if (en - st >= 0.10) {
+          if (en - st >= 0.12) {
             const wasExcl = prevExcluded.some(p => Math.abs(p.start - st) < 0.25 && Math.abs(p.end - en) < 0.25);
-            regions.push({ id: regions.length, start: +st.toFixed(3), end: +en.toFixed(3), excluded: wasExcl });
+            regions.push({ id: regions.length, start: +st.toFixed(3), end: +en.toFixed(3), excluded: wasExcl, clusterId: 0 });
           }
           inV = false;
           silFrames = 0;
@@ -377,27 +452,34 @@
     if (inV) {
       const st = Math.max(trimStart, s0 * hopSec - 0.02);
       const en = Math.min(trimEnd, (fEnd + 1) * hopSec);
-      if (en - st >= 0.10) {
+      if (en - st >= 0.12) {
         const wasExcl = prevExcluded.some(p => Math.abs(p.start - st) < 0.25 && Math.abs(p.end - en) < 0.25);
-        regions.push({ id: regions.length, start: +st.toFixed(3), end: +en.toFixed(3), excluded: wasExcl });
+        regions.push({ id: regions.length, start: +st.toFixed(3), end: +en.toFixed(3), excluded: wasExcl, clusterId: 0 });
       }
     }
 
     if (!regions.length && trimEnd > trimStart + 0.15) {
-      regions.push({ id: 0, start: +trimStart.toFixed(3), end: +trimEnd.toFixed(3), excluded: false });
+      regions.push({ id: 0, start: +trimStart.toFixed(3), end: +trimEnd.toFixed(3), excluded: false, clusterId: 0 });
     }
+
+    // Automatically detect distinct speaker voices by pitch (separates e.g. high Papyrus vs low Sans!)
+    const clust = window.MarioAudioSep.clusterSpeechRegionsByVoice(regions, workPcm, workSr);
+    voiceClusters = clust.clusters || [];
+    for (let i = 0; i < regions.length; i++) {
+      regions[i].clusterId = clust.assignments[i] || 0;
+      if (activeVoiceCluster !== -1) {
+        regions[i].excluded = (regions[i].clusterId !== activeVoiceCluster);
+      }
+    }
+
     speechRegions = regions;
+    renderVoiceFilterChips();
     drawWaveform();
-    const regInfo = document.getElementById("cc-region-info");
-    if (regInfo) {
-      const activeCnt = speechRegions.filter(r => !r.excluded).length;
-      regInfo.textContent = `${activeCnt}/${speechRegions.length} active talking regions (click any green region to mute/exclude non-character audio!)`;
-    }
+    updateRegionInfoText();
   }
 
-  // ---------- Forced Word & Phoneme Aligner (Turns Word List + Audio into Godlike Mario Talk Corpus!) ----------
+  // ---------- Forced Word & Phoneme Aligner (AI Word-Anchored Phonetic DP + Offline Fallback!) ----------
   function parseUserWordList(rawText) {
-    // Supports either plain word lists ("hello world nice of the princess") OR timestamped lines ("[00:01.20] hello world")!
     const lines = String(rawText || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
     const lrcRe = /^\[(\d{1,2}):(\d{2}(?:\.\d{1,3})?)\]\s*(.*)$/;
     const timestamped = [];
@@ -413,24 +495,73 @@
       timestamped.sort((a, b) => a.start - b.start);
       return { mode: "timed", items: timestamped };
     }
-    // Plain word list (strip punctuation except apostrophes)
     const words = String(rawText || "")
       .replace(/\[[^\]]*\]/g, " ")
-      .replace(/[\r\n,;!?."()]+/g, " ")
+      .replace(/[\r\n,;!?."():—]+/g, " ")
       .split(/\s+/)
       .map(w => w.trim())
       .filter(w => /[a-zA-Z0-9]/.test(w));
     return { mode: "plain", words };
   }
 
-  function alignWordsToAudio() {
+  function tightenWordBounds(st, en, env, hopSec, maxDur) {
+    if (!env || !env.length) return { st, en: Math.min(en, st + maxDur) };
+    const f0 = Math.max(0, Math.floor(st / hopSec));
+    const f1 = Math.min(env.length - 1, Math.ceil(en / hopSec));
+    if (f1 <= f0 + 1) return { st, en: Math.max(st + 0.06, en) };
+    let peak = 0;
+    for (let i = f0; i <= f1; i++) if (env[i] > peak) peak = env[i];
+    if (peak < 0.008) return { st, en: Math.min(en, st + maxDur) };
+    const th = peak * 0.14;
+    let a = f0, b = f1;
+    while (a < b && env[a] < th) a++;
+    while (b > a && env[b] < th) b--;
+    let nSt = Math.max(0, a * hopSec - 0.01);
+    let nEn = Math.min(workDuration, (b + 1) * hopSec + 0.01);
+    if (nEn - nSt > maxDur) {
+      // Find loudest contiguous sub-window of length maxDur
+      const winF = Math.max(2, Math.floor(maxDur / hopSec));
+      let bestSum = -1, bestA = a;
+      for (let i = a; i <= Math.max(a, b - winF); i++) {
+        let s = 0;
+        for (let k = 0; k < winF && i + k <= b; k++) s += env[i + k];
+        if (s > bestSum) { bestSum = s; bestA = i; }
+      }
+      nSt = bestA * hopSec;
+      nEn = Math.min(workDuration, nSt + maxDur);
+    }
+    return { st: +nSt.toFixed(3), en: +Math.max(nSt + 0.06, nEn).toFixed(3) };
+  }
+
+  async function ensureWhisperWordsCached(showModal = true) {
+    const key = getWorkAudioKey();
+    if (cachedWhisper && cachedWhisper.audioKey === key && cachedWhisper.words.length > 0) {
+      return cachedWhisper;
+    }
+    if (showModal) {
+      window.MarioApp.showExportProgress("Syncing Dialogue with AI...", "Loading browser Whisper AI for exact word timestamps...", 0.08);
+    }
+    try {
+      const res = await window.MarioAudioSep.transcribeWordsAI(workPcm, workSr, (msg) => {
+        if (showModal) window.MarioApp.updateExportProgress(0.45, msg);
+      });
+      cachedWhisper = { audioKey: key, words: res.words || [], chunks: res.chunks || [] };
+      if (showModal) window.MarioApp.hideExportProgress();
+      return cachedWhisper;
+    } catch (err) {
+      if (showModal) window.MarioApp.hideExportProgress();
+      throw err;
+    }
+  }
+
+  async function alignWordsToAudio() {
     if (!workPcm || !workPcm.length) {
       alert("Load a character video or audio clip first!");
       return;
     }
     const rawText = (document.getElementById("cc-words-input")?.value || "").trim();
     if (!rawText) {
-      alert("Type the list of words your character says in the clip(s) (or click Auto-Transcribe AI) first!");
+      alert("Type the dialogue your character says in the clip(s) (no timestamps needed!) or click Auto-Transcribe AI first!");
       return;
     }
 
@@ -438,130 +569,185 @@
     const parsed = parseUserWordList(rawText);
     const activeRegions = speechRegions.filter(r => !r.excluded);
     if (!activeRegions.length) {
-      alert("All talking regions are excluded! Click a red region on the waveform to re-enable it.");
+      alert("All talking regions are excluded! Click 'All Voices' or click a red region on the waveform to re-enable it.");
       return;
     }
 
     const hopSec = 0.01;
     const { env } = window.MarioAudioSep.computeVoiceBandEnvelope(workPcm, workSr, hopSec);
     const pitchTrack = window.MarioAudioSep.extractPitchTrack(workPcm, workSr, 0.03);
-
-    // Helper: align a list of words across a slice of active regions using phonetic weights + real voice-band energy!
-    const mapWordsIntoRegions = (wordStrings, regionsSlice) => {
-      const wordObjs = [];
-      for (const rawW of wordStrings) {
-        const cleanW = rawW.toLowerCase().replace(/[^a-z0-9']/g, "");
-        if (!cleanW) continue;
-        const phs = window.MarioG2P.wordToPhonemes(cleanW);
-        if (!phs || !phs.length) continue;
-        let wWeight = 0;
-        for (let pi = 0; pi < phs.length; pi++) {
-          wWeight += phonemeWeight(phs[pi].ph, phs[pi].st, pi === phs.length - 1);
-        }
-        wordObjs.push({ word: rawW, cleanWord: cleanW, phonemes: phs, weight: Math.max(0.5, wWeight) });
-      }
-      if (!wordObjs.length || !regionsSlice.length) return [];
-
-      // Concatenate active energy frames across regionsSlice so words skip silence cleanly!
-      const frameTimes = [];
-      const frameWeights = [];
-      let sumW = 0;
-      for (const reg of regionsSlice) {
-        const f0 = Math.max(0, Math.floor(reg.start / hopSec));
-        const f1 = Math.min(env.length - 1, Math.ceil(reg.end / hopSec));
-        for (let f = f0; f <= f1; f++) {
-          const e = Math.pow(Math.max(0.004, env[f]), 0.55);
-          frameTimes.push(f * hopSec);
-          frameWeights.push(e);
-          sumW += e;
-        }
-      }
-      if (!frameTimes.length || sumW <= 0) return [];
-
-      // Blend 75% acoustic voice energy + 25% uniform region duration for rock-solid boundaries
-      const meanE = sumW / frameTimes.length;
-      const cdf = new Float32Array(frameTimes.length + 1);
-      for (let i = 0; i < frameTimes.length; i++) {
-        cdf[i + 1] = cdf[i] + (frameWeights[i] * 0.75 + meanE * 0.25);
-      }
-      const totalCdf = Math.max(1e-6, cdf[frameTimes.length]);
-      for (let i = 0; i <= frameTimes.length; i++) cdf[i] /= totalCdf;
-
-      const uToTime = (u) => {
-        const cu = Math.max(0, Math.min(1, u));
-        let lo = 0, hi = frameTimes.length;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (cdf[mid] < cu) lo = mid + 1;
-          else hi = mid;
-        }
-        const idx = Math.min(frameTimes.length - 1, Math.max(0, lo - 1));
-        return frameTimes[idx];
-      };
-
-      const totalPhonW = wordObjs.reduce((s, x) => s + x.weight, 0);
-      let accW = 0;
-      const results = [];
-      for (const wo of wordObjs) {
-        const u0 = accW / totalPhonW;
-        accW += wo.weight;
-        const u1 = accW / totalPhonW;
-        const st = uToTime(u0);
-        let en = Math.max(st + 0.08, uToTime(u1) + hopSec);
-        // Prevent a single word from bridging across a silent gap > 0.28s between two speech regions!
-        const ownerReg = regionsSlice.find(r => st >= r.start - 0.05 && st <= r.end + 0.05);
-        if (ownerReg && en > ownerReg.end + 0.08) {
-          const remInOwner = ownerReg.end - st;
-          const nextReg = regionsSlice.find(r => r.start > ownerReg.end + 0.05);
-          if (remInOwner < 0.09 && nextReg) {
-            // Move cleanly to next region start
-            const durEst = Math.max(0.12, Math.min(nextReg.end - nextReg.start, (wo.weight / totalPhonW) * (frameTimes.length * hopSec)));
-            results.push({
-              ...wo,
-              start: +nextReg.start.toFixed(3),
-              end: +Math.min(nextReg.end, nextReg.start + durEst).toFixed(3),
-              excluded: false
-            });
-            continue;
-          } else {
-            en = Math.max(st + 0.08, ownerReg.end);
-          }
-        }
-        results.push({
-          ...wo,
-          start: +st.toFixed(3),
-          end: +Math.min(workDuration, en).toFixed(3),
-          excluded: false
-        });
-      }
-      return results;
-    };
+    const useAiSync = document.getElementById("cc-use-ai-sync")?.checked !== false;
 
     let allAligned = [];
-    if (parsed.mode === "timed") {
-      for (let i = 0; i < parsed.items.length; i++) {
-        const cur = parsed.items[i];
-        const nextT = (i + 1 < parsed.items.length) ? parsed.items[i + 1].start : workDuration;
-        const lineWords = cur.text.replace(/[\r\n,;!?."()]+/g, " ").split(/\s+/).filter(w => /[a-zA-Z0-9]/.test(w));
-        const subRegs = activeRegions
-          .filter(r => r.end > cur.start + 0.03 && r.start < nextT - 0.03)
-          .map(r => ({ start: Math.max(cur.start, r.start), end: Math.min(nextT, r.end) }))
-          .filter(r => r.end - r.start >= 0.08);
-        const effRegs = subRegs.length ? subRegs : [{ start: cur.start, end: Math.max(cur.start + 0.25, nextT - 0.03) }];
-        allAligned.push(...mapWordsIntoRegions(lineWords, effRegs));
+    let usedAiAlign = false;
+
+    // PATH A (DEFAULT & RECOMMENDED): Zero-Timestamp AI Word-Anchored Phonetic Alignment!
+    // Works out of the box on ANY clip (30s or 5 min, single or multi-character!) without timestamps!
+    if (parsed.mode === "plain" && useAiSync) {
+      try {
+        const wRes = await ensureWhisperWordsCached(true);
+        if (wRes && wRes.words && wRes.words.length > 0) {
+          // Filter Whisper words cleanly to active (non-excluded) talking regions!
+          const activeClipWords = wRes.words.filter(cw => {
+            const mid = 0.5 * (cw.start + cw.end);
+            return activeRegions.some(r => mid >= r.start - 0.15 && mid <= r.end + 0.15);
+          });
+          const pool = activeClipWords.length >= Math.min(3, wRes.words.length) ? activeClipWords : wRes.words;
+          const dpRes = window.MarioAudioSep.alignUserDialogueToWords(
+            parsed.words,
+            pool,
+            window.MarioG2P.wordToPhonemes
+          );
+
+          if (dpRes.matchedCount > 0) {
+            usedAiAlign = true;
+            for (const item of dpRes.aligned) {
+              const phs = window.MarioG2P.wordToPhonemes(item.clean);
+              if (!phs || !phs.length) continue;
+              if (!item.matched) {
+                allAligned.push({
+                  word: item.raw, cleanWord: item.clean, phonemes: phs,
+                  start: 0, end: 0, excluded: true, unmatched: true
+                });
+                continue;
+              }
+              const maxDur = Math.min(1.50, Math.max(0.38, phs.length * 0.22));
+              const tight = tightenWordBounds(item.start, item.end, env, hopSec, maxDur);
+              allAligned.push({
+                word: item.raw, cleanWord: item.clean, phonemes: phs,
+                start: tight.st, end: tight.en, excluded: false, unmatched: false,
+                interpolated: item.interpolated
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("AI word-sync unavailable, falling back to bounded acoustic alignment:", err);
       }
-    } else {
-      allAligned = mapWordsIntoRegions(parsed.words, activeRegions);
+    }
+
+    // PATH B: Explicit [mm:ss] Timestamps OR Offline Bounded Acoustic Fallback
+    if (!usedAiAlign) {
+      const mapWordsIntoRegions = (wordStrings, regionsSlice) => {
+        const wordObjs = [];
+        for (const rawW of wordStrings) {
+          const cleanW = rawW.toLowerCase().replace(/[^a-z0-9']/g, "");
+          if (!cleanW) continue;
+          const phs = window.MarioG2P.wordToPhonemes(cleanW);
+          if (!phs || !phs.length) continue;
+          let wWeight = 0;
+          for (let pi = 0; pi < phs.length; pi++) {
+            wWeight += phonemeWeight(phs[pi].ph, phs[pi].st, pi === phs.length - 1);
+          }
+          wordObjs.push({ word: rawW, cleanWord: cleanW, phonemes: phs, weight: Math.max(0.5, wWeight) });
+        }
+        if (!wordObjs.length || !regionsSlice.length) return [];
+
+        const frameTimes = [];
+        const frameWeights = [];
+        let sumW = 0;
+        for (const reg of regionsSlice) {
+          const f0 = Math.max(0, Math.floor(reg.start / hopSec));
+          const f1 = Math.min(env.length - 1, Math.ceil(reg.end / hopSec));
+          for (let f = f0; f <= f1; f++) {
+            const e = Math.pow(Math.max(0.004, env[f]), 0.55);
+            frameTimes.push(f * hopSec);
+            frameWeights.push(e);
+            sumW += e;
+          }
+        }
+        if (!frameTimes.length || sumW <= 0) return [];
+
+        const meanE = sumW / frameTimes.length;
+        const cdf = new Float32Array(frameTimes.length + 1);
+        for (let i = 0; i < frameTimes.length; i++) {
+          cdf[i + 1] = cdf[i] + (frameWeights[i] * 0.75 + meanE * 0.25);
+        }
+        const totalCdf = Math.max(1e-6, cdf[frameTimes.length]);
+        for (let i = 0; i <= frameTimes.length; i++) cdf[i] /= totalCdf;
+
+        const uToTime = (u) => {
+          const cu = Math.max(0, Math.min(1, u));
+          let lo = 0, hi = frameTimes.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (cdf[mid] < cu) lo = mid + 1;
+            else hi = mid;
+          }
+          return frameTimes[Math.min(frameTimes.length - 1, Math.max(0, lo - 1))];
+        };
+
+        const totalPhonW = wordObjs.reduce((s, x) => s + x.weight, 0);
+        let accW = 0;
+        const results = [];
+        for (const wo of wordObjs) {
+          const u0 = accW / totalPhonW;
+          accW += wo.weight;
+          const u1 = accW / totalPhonW;
+          const st = uToTime(u0);
+          const en = Math.max(st + 0.08, uToTime(u1) + hopSec);
+          // Strict max-word-duration cap even in offline mode so no word ever eats an entire sentence!
+          const maxDur = Math.min(1.45, Math.max(0.38, wo.phonemes.length * 0.22));
+          const tight = tightenWordBounds(st, en, env, hopSec, maxDur);
+          results.push({ ...wo, start: tight.st, end: tight.en, excluded: false, unmatched: false });
+        }
+        return results;
+      };
+
+      if (parsed.mode === "timed") {
+        for (let i = 0; i < parsed.items.length; i++) {
+          const cur = parsed.items[i];
+          const nextT = (i + 1 < parsed.items.length) ? parsed.items[i + 1].start : workDuration;
+          const lineWords = cur.text.replace(/[\r\n,;!?."()]+/g, " ").split(/\s+/).filter(w => /[a-zA-Z0-9]/.test(w));
+          const subRegs = activeRegions
+            .filter(r => r.end > cur.start + 0.03 && r.start < nextT - 0.03)
+            .map(r => ({ start: Math.max(cur.start, r.start), end: Math.min(nextT, r.end) }))
+            .filter(r => r.end - r.start >= 0.08);
+          const effRegs = subRegs.length ? subRegs : [{ start: cur.start, end: Math.max(cur.start + 0.25, nextT - 0.03) }];
+          allAligned.push(...mapWordsIntoRegions(lineWords, effRegs));
+        }
+      } else {
+        allAligned = mapWordsIntoRegions(parsed.words, activeRegions);
+      }
+    }
+
+    // Enforce strict non-overlapping word boundaries by splitting any overlap at the lowest energy valley!
+    // Prevents neighboring words (like "because" 0.00-0.20 / "he" 0.17-0.38) from bleeding letters into each other!
+    const activeMatched = allAligned.filter(w => !w.unmatched && w.end > w.start);
+    activeMatched.sort((a, b) => a.start - b.start);
+    for (let i = 1; i < activeMatched.length; i++) {
+      const prev = activeMatched[i - 1];
+      const cur = activeMatched[i];
+      if (prev.end > cur.start) {
+        const ovStart = Math.max(prev.start + 0.04, cur.start);
+        const ovEnd = Math.min(cur.end - 0.04, prev.end);
+        let splitT = 0.5 * (ovStart + ovEnd);
+        if (ovEnd > ovStart + 0.015 && env && env.length) {
+          const f0 = Math.max(0, Math.floor(ovStart / hopSec));
+          const f1 = Math.min(env.length - 1, Math.ceil(ovEnd / hopSec));
+          let bestE = Infinity, bestF = Math.round(splitT / hopSec);
+          for (let f = f0; f <= f1; f++) {
+            if (env[f] < bestE) { bestE = env[f]; bestF = f; }
+          }
+          splitT = bestF * hopSec;
+        }
+        splitT = Math.max(prev.start + 0.04, Math.min(cur.end - 0.04, splitT));
+        prev.end = +splitT.toFixed(3);
+        cur.start = +splitT.toFixed(3);
+      }
     }
 
     // Measure F0 & clarity score for each aligned word
     alignedWords = allAligned.map((w, idx) => {
+      if (w.unmatched || w.end <= w.start) {
+        return { ...w, idx, f0: 0, q: 0 };
+      }
       const f0Idx0 = Math.max(0, Math.floor(w.start / pitchTrack.hopSec));
       const f0Idx1 = Math.min(pitchTrack.f0.length - 1, Math.ceil(w.end / pitchTrack.hopSec));
       const voiced = [];
       let rmsSum = 0, rmsCnt = 0;
       for (let k = f0Idx0; k <= f0Idx1; k++) {
-        if (pitchTrack.f0[k] > 65 && pitchTrack.f0[k] < 500) voiced.push(pitchTrack.f0[k]);
+        if (pitchTrack.f0[k] > 65 && pitchTrack.f0[k] < 540) voiced.push(pitchTrack.f0[k]);
         rmsSum += pitchTrack.rms[k] || 0;
         rmsCnt++;
       }
@@ -575,7 +761,13 @@
     buildCorpusFromAlignedWords();
     renderAlignedTable();
     drawWaveform();
-    window.MarioApp.setStatus(`Aligned ${alignedWords.length} words (${builtCorpus?.tokens.length || 0} phoneme tokens)! Test or tweak below!`);
+    const okCnt = alignedWords.filter(w => !w.excluded).length;
+    const missCnt = alignedWords.filter(w => w.unmatched).length;
+    const modeTag = usedAiAlign ? "AI Word-Sync" : (parsed.mode === "timed" ? "Timestamp Sync" : "Acoustic Sync");
+    window.MarioApp.setStatus(
+      `${modeTag}: Aligned ${okCnt}/${alignedWords.length} words (${builtCorpus?.tokens.length || 0} phoneme slices)` +
+      (missCnt ? ` — ${missCnt} not heard in clip (skipped)` : "") + "! Click Test Voice!"
+    );
   }
 
   // ---------- Build Mario Talk Corpus JSON from Editable Aligned Words ----------
@@ -609,8 +801,8 @@
     const visemes = { open: [], closed: [], round: [], smile: [] };
     let tokId = 0;
 
-    // Slight trim inward if user sets tight phoneme boundaries
-    const edgeTrim = tightness * 0.008;
+    const polishedForAlign = getPolishedWorkingPcm() || workPcm;
+    const edgeTrim = tightness * 0.006;
 
     for (let ui = 0; ui < utts.length; ui++) {
       const uWords = utts[ui];
@@ -627,21 +819,28 @@
       const uToks = [];
       for (const w of uWords) {
         const phs = w.phonemes;
-        const weights = phs.map((p, pi) => phonemeWeight(p.ph, p.st, pi === phs.length - 1));
-        const totW = weights.reduce((a, b) => a + b, 0);
-        const wDur = Math.max(0.05, w.end - w.start);
-        let curT = w.start;
+        const wEndCapped = Math.min(workDuration, w.start + Math.min(1.55, Math.max(0.05, w.end - w.start)));
+        // 5ms Acoustic Viterbi Phoneme Alignment locks every vowel/fricative/stop to its real acoustic audio!
+        const phSpans = window.MarioAudioSep.alignPhonemesAcoustically(
+          polishedForAlign, workSr, w.start, wEndCapped, phs
+        );
 
         for (let pi = 0; pi < phs.length; pi++) {
           const p = phs[pi];
-          const pDur = Math.max(0.024, (weights[pi] / totW) * wDur);
-          const t0 = Math.max(0, curT + (pi === 0 ? edgeTrim : 0));
-          const t1 = Math.min(workDuration, Math.max(t0 + 0.024, curT + pDur - (pi === phs.length - 1 ? edgeTrim : 0)));
-          curT += pDur;
+          const sp = phSpans[pi] || { t0: w.start, t1: wEndCapped, acousticQ: 0.65 };
+          const maxPhDur = VOWELS.has(p.ph) ? 0.28 : 0.14;
+          const t0 = Math.max(0, sp.t0 + (pi === 0 ? edgeTrim : 0));
+          let t1 = Math.min(workDuration, Math.max(t0 + 0.022, sp.t1 - (pi === phs.length - 1 ? edgeTrim : 0)));
+          if (t1 - t0 > maxPhDur) {
+            // Keep center of sustained phoneme cleanly inside maxPhDur
+            const mid = 0.5 * (t0 + t1);
+            t1 = Math.min(workDuration, mid + maxPhDur * 0.5);
+          }
 
           const vt0 = Math.max(0, t0 + avOffsetSec);
           const vt1 = Math.max(vt0 + 0.02, t1 + avOffsetSec);
           const wpos = phs.length === 1 ? "S" : (pi === 0 ? "I" : (pi === phs.length - 1 ? "F" : "M"));
+          const blendedQ = Math.max(0.12, Math.min(0.98, 0.35 * (w.q || 0.75) + 0.65 * (sp.acousticQ ?? 0.70)));
 
           const tok = {
             id: tokId++,
@@ -660,7 +859,7 @@
             vt0: +vt0.toFixed(4),
             vt1: +vt1.toFixed(4),
             f0: VOWELS.has(p.ph) ? (w.f0 || 0) : 0,
-            q: w.q || 0.78
+            q: +blendedQ.toFixed(2)
           };
           if (tok.f0 > 65) allF0s.push(tok.f0);
           const vis = phonemeViseme(p.ph);
@@ -1014,13 +1213,14 @@
     for (const w of alignedWords) {
       const tr = document.createElement("tr");
       if (w.excluded) tr.style.opacity = "0.45";
+      const missTag = w.unmatched ? ` <span style="color:#b04000;font-size:10px">[not heard]</span>` : "";
       tr.innerHTML = `
         <td>${w.idx + 1}</td>
-        <td><b>${escapeHtml(w.word)}</b></td>
+        <td><b>${escapeHtml(w.word)}</b>${missTag}</td>
         <td style="font-family:Consolas,monospace;font-size:10px;color:#333">${w.phonemes.map(p => p.ph).join(" ")}</td>
         <td><input type="number" step="0.02" min="0" value="${w.start.toFixed(2)}" class="cc-w-s" style="width:52px"></td>
         <td><input type="number" step="0.02" min="0.02" value="${w.end.toFixed(2)}" class="cc-w-e" style="width:52px"></td>
-        <td><button class="qt-mini-btn cc-w-play" type="button">&#9654;</button></td>
+        <td><button class="qt-mini-btn cc-w-play" type="button"${w.unmatched ? " disabled" : ""}>&#9654;</button></td>
         <td style="text-align:center"><input type="checkbox" class="cc-w-excl"${w.excluded ? " checked" : ""}></td>
       `;
       tr.querySelector(".cc-w-s").addEventListener("change", (e) => {
@@ -1063,11 +1263,15 @@
           <span style="color:#555;font-size:10px">[${escapeHtml(rec.tag)}] &middot; ${rec.wordCount || 0} words &middot; ${rec.visualKind === "images" ? "Images" : "Video"}</span>
         </span>
         <button class="qt-mini-btn primary cc-use-classic" type="button" title="Select in Classic Line Maker">Use</button>
+        <button class="qt-mini-btn cc-share-zip" type="button" title="Export shareable .zip file">Share .zip</button>
         <button class="qt-mini-btn danger cc-del-char" type="button" title="Delete custom character">&times;</button>
       `;
       row.querySelector(".cc-use-classic").addEventListener("click", () => {
         window.MarioApp.selectVoice(rec.id);
         window.MarioApp.setMode("classic");
+      });
+      row.querySelector(".cc-share-zip").addEventListener("click", () => {
+        exportCharacterRecordToZip(rec);
       });
       row.querySelector(".cc-del-char").addEventListener("click", async () => {
         if (!confirm(`Delete custom character "${rec.label}"?`)) return;
@@ -1090,7 +1294,7 @@
         window.MarioApp.updateExportProgress(0.1 + 0.8 * (i / files.length), `Loading ${f.name}...`);
         const ab = await f.arrayBuffer();
         const eng = new window.MarioVideoEngine(0);
-        await eng.loadFromArrayBuffer(ab.slice(0), null, 0);
+        await eng.loadFromArrayBuffer(ab.slice(0), null, 0, { fastMode: true, mimeType: f.type || "video/mp4" });
 
         let pcmL = null, pcmR = null, sr = 44100, dur = 5.0;
         if (!isSeparateVisualOnly) {
@@ -1140,6 +1344,7 @@
       workPcm = resampleMono(dec.pcm, dec.sampleRate, workSr);
       workDuration = workPcm.length / workSr;
       usingSeparatedVocals = true;
+      cachedWhisper = null;
       detectSpeechRegionsFromAudio();
       updateCreatorStatus();
       window.MarioApp.hideExportProgress();
@@ -1175,6 +1380,7 @@
       );
       workPcm = res.vocals;
       usingSeparatedVocals = true;
+      cachedWhisper = null;
       detectSpeechRegionsFromAudio();
       updateCreatorStatus();
       window.MarioApp.hideExportProgress();
@@ -1187,25 +1393,35 @@
 
   async function runAutoTranscribeClip() {
     if (!workPcm || !workPcm.length) { alert("Load a clip first!"); return; }
-    window.MarioApp.showExportProgress("Auto-Transcribing Clip (Browser AI)...", "Loading browser Whisper AI...", 0.08);
     try {
-      const lines = await window.MarioAudioSep.autoDetectLyricsAI(workPcm, workSr, (msg) => {
-        window.MarioApp.updateExportProgress(0.5, msg);
+      const wRes = await ensureWhisperWordsCached(true);
+      const activeRegions = speechRegions.filter(r => !r.excluded);
+      // Filter transcribed words to ONLY active / selected speaker regions (skips excluded voices!)
+      const keptWords = (wRes.words || []).filter(cw => {
+        const mid = 0.5 * (cw.start + cw.end);
+        return !activeRegions.length || activeRegions.some(r => mid >= r.start - 0.15 && mid <= r.end + 0.15);
       });
-      window.MarioApp.hideExportProgress();
-      if (!lines.length) {
-        alert("Whisper AI couldn't detect clear English words — type the word list manually below!");
+      if (!keptWords.length) {
+        alert("Whisper AI couldn't detect clear English words in the active talking regions — type the dialogue manually below!");
         return;
       }
-      document.getElementById("cc-words-input").value = lines.map(l => {
-        const mm = String(Math.floor(l.start / 60)).padStart(2, "0");
-        const ss = (l.start % 60).toFixed(2).padStart(5, "0");
-        return `[${mm}:${ss}] ${l.text}`;
-      }).join("\n");
-      alignWordsToAudio();
+      // Group into clean plain dialogue lines (no ugly timestamps needed — AI Word-Sync remembers exact word timings!)
+      const lines = [];
+      let cur = [];
+      let prevEnd = keptWords[0].start;
+      for (const w of keptWords) {
+        if (cur.length && (w.start - prevEnd > 0.70 || cur.length >= 14)) {
+          lines.push(cur.join(" "));
+          cur = [];
+        }
+        cur.push(w.text);
+        prevEnd = w.end;
+      }
+      if (cur.length) lines.push(cur.join(" "));
+      document.getElementById("cc-words-input").value = lines.join("\n");
+      await alignWordsToAudio();
     } catch (err) {
-      window.MarioApp.hideExportProgress();
-      alert(`Auto-transcribe unavailable (${err.message}). Type the words your character says directly into the Word List box!`);
+      alert(`Auto-transcribe unavailable (${err.message}). Type the dialogue your character says directly into the box below!`);
     }
   }
 
@@ -1219,10 +1435,14 @@
     visualImages = [];
     origPcmL = null; origPcmR = null; workPcm = null; workDuration = 0;
     usingSeparatedVocals = false;
+    cachedWhisper = null;
     speechRegions = [];
+    voiceClusters = [];
+    activeVoiceCluster = -1;
     alignedWords = [];
     builtCorpus = null;
     if (mounted) {
+      renderVoiceFilterChips();
       document.getElementById("cc-name").value = "";
       document.getElementById("cc-tag").value = "";
       document.getElementById("cc-words-input").value = "";
@@ -1232,6 +1452,300 @@
       renderAlignedTable();
       drawWaveform();
       updateCreatorStatus();
+    }
+  }
+
+  // ---------- Pure-JS Standard PKZIP Sharing (Export & Import Custom Characters via .zip!) ----------
+  const CRC32_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function encodePcm16ToWavBytes(pcm16Ab, sr) {
+    const pcmBytes = new Uint8Array(pcm16Ab);
+    const wav = new ArrayBuffer(44 + pcmBytes.length);
+    const dv = new DataView(wav);
+    const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+    writeStr(0, "RIFF");
+    dv.setUint32(4, 36 + pcmBytes.length, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    dv.setUint32(16, 16, true);
+    dv.setUint16(20, 1, true);
+    dv.setUint16(22, 1, true);
+    dv.setUint32(24, sr || 44100, true);
+    dv.setUint32(28, (sr || 44100) * 2, true);
+    dv.setUint16(32, 2, true);
+    dv.setUint16(34, 16, true);
+    writeStr(36, "data");
+    dv.setUint32(40, pcmBytes.length, true);
+    new Uint8Array(wav, 44).set(pcmBytes);
+    return new Uint8Array(wav);
+  }
+
+  function buildStandardZipBlob(entries) {
+    // entries: [{ name: string, data: Uint8Array }] — Standard PKZIP STORE (works in Windows/macOS/7-Zip & Mario Talk!)
+    const te = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    for (const ent of entries) {
+      const nameBytes = te.encode(ent.name);
+      const data = ent.data instanceof Uint8Array ? ent.data : new Uint8Array(ent.data);
+      const crc = crc32(data);
+
+      const lh = new ArrayBuffer(30 + nameBytes.length);
+      const ldv = new DataView(lh);
+      ldv.setUint32(0, 0x04034b50, true);
+      ldv.setUint16(4, 20, true);
+      ldv.setUint16(6, 0x0800, true); // UTF-8 flag
+      ldv.setUint16(8, 0, true);      // STORE
+      ldv.setUint16(10, 0, true);
+      ldv.setUint16(12, 0x5421, true);
+      ldv.setUint32(14, crc, true);
+      ldv.setUint32(18, data.length, true);
+      ldv.setUint32(22, data.length, true);
+      ldv.setUint16(26, nameBytes.length, true);
+      ldv.setUint16(28, 0, true);
+      new Uint8Array(lh, 30).set(nameBytes);
+      localParts.push(new Uint8Array(lh), data);
+
+      const ch = new ArrayBuffer(46 + nameBytes.length);
+      const cdv = new DataView(ch);
+      cdv.setUint32(0, 0x02014b50, true);
+      cdv.setUint16(4, 20, true);
+      cdv.setUint16(6, 20, true);
+      cdv.setUint16(8, 0x0800, true);
+      cdv.setUint16(10, 0, true);
+      cdv.setUint16(12, 0, true);
+      cdv.setUint16(14, 0x5421, true);
+      cdv.setUint32(16, crc, true);
+      cdv.setUint32(20, data.length, true);
+      cdv.setUint32(24, data.length, true);
+      cdv.setUint16(28, nameBytes.length, true);
+      cdv.setUint16(30, 0, true);
+      cdv.setUint16(32, 0, true);
+      cdv.setUint16(34, 0, true);
+      cdv.setUint16(36, 0, true);
+      cdv.setUint32(38, 0, true);
+      cdv.setUint32(42, offset, true);
+      new Uint8Array(ch, 46).set(nameBytes);
+      centralParts.push(new Uint8Array(ch));
+
+      offset += 30 + nameBytes.length + data.length;
+    }
+
+    const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+    const eocd = new ArrayBuffer(22);
+    const edv = new DataView(eocd);
+    edv.setUint32(0, 0x06054b50, true);
+    edv.setUint16(4, 0, true);
+    edv.setUint16(6, 0, true);
+    edv.setUint16(8, entries.length, true);
+    edv.setUint16(10, entries.length, true);
+    edv.setUint32(12, centralSize, true);
+    edv.setUint32(16, offset, true);
+    edv.setUint16(20, 0, true);
+
+    return new Blob([...localParts, ...centralParts, new Uint8Array(eocd)], { type: "application/zip" });
+  }
+
+  async function parseStandardZipArrayBuffer(ab) {
+    // Supports BOTH STORE (method 0) AND DEFLATE (method 8 via native browser DecompressionStream!)
+    const u8 = new Uint8Array(ab);
+    const dv = new DataView(ab);
+    const td = new TextDecoder();
+
+    // Locate End of Central Directory signature (0x06054b50)
+    let eocdOff = -1;
+    const minSearch = Math.max(0, u8.length - 65560);
+    for (let i = u8.length - 22; i >= minSearch; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocdOff = i; break; }
+    }
+    if (eocdOff < 0) throw new Error("Not a valid .zip file (missing ZIP directory).");
+
+    const entryCount = dv.getUint16(eocdOff + 10, true);
+    let cdOff = dv.getUint32(eocdOff + 16, true);
+    const files = new Map();
+
+    for (let idx = 0; idx < entryCount; idx++) {
+      if (cdOff + 46 > u8.length || dv.getUint32(cdOff, true) !== 0x02014b50) break;
+      const method = dv.getUint16(cdOff + 10, true);
+      const compSize = dv.getUint32(cdOff + 20, true);
+      const nameLen = dv.getUint16(cdOff + 28, true);
+      const extraLen = dv.getUint16(cdOff + 30, true);
+      const commentLen = dv.getUint16(cdOff + 32, true);
+      const localOff = dv.getUint32(cdOff + 42, true);
+      const name = td.decode(u8.subarray(cdOff + 46, cdOff + 46 + nameLen));
+      cdOff += 46 + nameLen + extraLen + commentLen;
+
+      if (name.endsWith("/")) continue;
+      if (localOff + 30 > u8.length || dv.getUint32(localOff, true) !== 0x04034b50) continue;
+      const lNameLen = dv.getUint16(localOff + 26, true);
+      const lExtraLen = dv.getUint16(localOff + 28, true);
+      const dataOff = localOff + 30 + lNameLen + lExtraLen;
+      const rawSlice = u8.subarray(dataOff, dataOff + compSize);
+
+      let outBytes;
+      if (method === 0) {
+        outBytes = rawSlice.slice();
+      } else if (method === 8 && typeof DecompressionStream !== "undefined") {
+        const ds = new DecompressionStream("deflate-raw");
+        const stream = new Blob([rawSlice]).stream().pipeThrough(ds);
+        outBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      } else {
+        throw new Error(`Unsupported ZIP compression method (${method}) for ${name}`);
+      }
+      files.set(name, outBytes);
+    }
+    return files;
+  }
+
+  async function exportCharacterRecordToZip(rec) {
+    if (!rec) return;
+    window.MarioApp.showExportProgress("Packing Custom Character .zip...", `Packaging "${rec.label}"...`, 0.15);
+    try {
+      const te = new TextEncoder();
+      const entries = [];
+      const clipFiles = [];
+      const imageFiles = [];
+
+      // 1. Clean WAV voice audio
+      entries.push({ name: "audio.wav", data: encodePcm16ToWavBytes(rec.pcm16, rec.sampleRate || 44100) });
+
+      // 2. Video clips OR portrait images
+      if (rec.visualKind === "images" && Array.isArray(rec.imageBlobs)) {
+        for (let i = 0; i < rec.imageBlobs.length; i++) {
+          const b = rec.imageBlobs[i];
+          const ext = (b.type && b.type.includes("png")) ? "png" : ((b.type && b.type.includes("webp")) ? "webp" : "jpg");
+          const fname = `images/img_${i}.${ext}`;
+          imageFiles.push({ file: fname, type: b.type || "image/png" });
+          entries.push({ name: fname, data: new Uint8Array(await b.arrayBuffer()) });
+        }
+      } else if (Array.isArray(rec.videoClipsMeta)) {
+        for (let i = 0; i < rec.videoClipsMeta.length; i++) {
+          const vc = rec.videoClipsMeta[i];
+          if (!vc.blob) continue;
+          window.MarioApp.updateExportProgress(0.35 + 0.45 * (i / Math.max(1, rec.videoClipsMeta.length)), `Adding video clip ${i + 1}...`);
+          const ext = (vc.name && /\.(webm|mov|mkv)$/i.test(vc.name)) ? vc.name.split(".").pop().toLowerCase() : "mp4";
+          const fname = `clips/clip_${i}.${ext}`;
+          clipFiles.push({
+            file: fname, name: vc.name || fname, type: vc.blob.type || "video/mp4",
+            startSec: vc.startSec || 0, endSec: vc.endSec || 0
+          });
+          entries.push({ name: fname, data: new Uint8Array(await vc.blob.arrayBuffer()) });
+        }
+      }
+
+      // 3. Manifest & Corpus JSON
+      const manifest = {
+        format: "mariotalk_custom_character_v1",
+        label: rec.label,
+        tag: rec.tag,
+        sampleRate: rec.sampleRate || 44100,
+        baseF0: rec.baseF0 || 160,
+        wordCount: rec.wordCount || 0,
+        visualKind: rec.visualKind || "video",
+        visuals: rec.visuals,
+        utterances: rec.utterances,
+        tokens: rec.tokens,
+        clipFiles,
+        imageFiles
+      };
+      entries.unshift({ name: "character.json", data: te.encode(JSON.stringify(manifest)) });
+
+      window.MarioApp.updateExportProgress(0.90, "Writing .zip archive...");
+      const zipBlob = buildStandardZipBlob(entries);
+      const safeName = (rec.label || "character").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "character";
+      window.MarioExporter.triggerDownload(zipBlob, `${safeName}.mariotalk.zip`);
+      window.MarioApp.hideExportProgress();
+      window.MarioApp.setStatus(`Exported "${rec.label}" as ${safeName}.mariotalk.zip — share it with friends!`);
+    } catch (err) {
+      window.MarioApp.hideExportProgress();
+      alert("ZIP export failed: " + err.message);
+    }
+  }
+
+  async function importCharacterFromZipFile(file) {
+    if (!file) return;
+    window.MarioApp.showExportProgress("Importing Custom Character .zip...", `Reading ${file.name}...`, 0.12);
+    try {
+      const ab = await file.arrayBuffer();
+      const files = await parseStandardZipArrayBuffer(ab);
+      const manifestBytes = files.get("character.json");
+      if (!manifestBytes) throw new Error("Missing character.json inside .zip (not a Mario Talk character archive).");
+      const meta = JSON.parse(new TextDecoder().decode(manifestBytes));
+      if (!meta || !meta.label || !Array.isArray(meta.tokens) || !meta.tokens.length) {
+        throw new Error("Invalid character.json inside .zip.");
+      }
+
+      const audioBytes = files.get("audio.wav");
+      if (!audioBytes) throw new Error("Missing audio.wav inside .zip.");
+      window.MarioApp.updateExportProgress(0.40, `Decoding voice audio for "${meta.label}"...`);
+      const dec = await window.MarioApp.decodeAudioArrayBuffer(audioBytes.buffer.slice(audioBytes.byteOffset, audioBytes.byteOffset + audioBytes.byteLength));
+      const sr = window.MarioApp.masterSampleRate || 44100;
+      const pcmRes = resampleMono(dec.pcm, dec.sampleRate, sr);
+      const pcm16 = encodeFloat32ToInt16Buf(pcmRes);
+
+      const videoClipsMeta = [];
+      for (const cf of (meta.clipFiles || [])) {
+        const b = files.get(cf.file);
+        if (b) {
+          videoClipsMeta.push({
+            name: cf.name || cf.file,
+            blob: new Blob([b], { type: cf.type || "video/mp4" }),
+            startSec: cf.startSec || 0,
+            endSec: cf.endSec || 0
+          });
+        }
+      }
+      const imageBlobs = [];
+      for (const imf of (meta.imageFiles || [])) {
+        const b = files.get(imf.file);
+        if (b) imageBlobs.push(new Blob([b], { type: imf.type || "image/png" }));
+      }
+
+      const id = makeSafeId(meta.label) + "_" + Math.floor(100 + Math.random() * 900);
+      const record = {
+        id,
+        label: String(meta.label).trim().slice(0, 28),
+        tag: String(meta.tag || meta.label).toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 20) || id,
+        createdAt: Date.now(),
+        sampleRate: sr,
+        pcm16,
+        baseF0: meta.baseF0 || 160,
+        utterances: meta.utterances || [],
+        tokens: meta.tokens,
+        visuals: meta.visuals || { idle: 0, visemes: { open: [0], closed: [0], round: [0], smile: [0] } },
+        wordCount: meta.wordCount || new Set(meta.tokens.map(t => t.word)).size,
+        visualKind: (meta.visualKind === "images" && imageBlobs.length) ? "images" : "video",
+        videoClipsMeta,
+        imageBlobs
+      };
+
+      window.MarioApp.updateExportProgress(0.75, `Installing "${record.label}" into Mario Talk...`);
+      await dbPut(record);
+      savedRecords = await dbGetAll();
+      await hydrateAndRegisterRecord(record);
+      renderSavedCharList();
+      window.MarioApp.hideExportProgress();
+      window.MarioApp.setStatus(`Imported custom character "${record.label}" from .zip! Ready in Classic, YTP, Lyrics & Solo Choicer!`);
+    } catch (err) {
+      window.MarioApp.hideExportProgress();
+      console.error("ZIP import error:", err);
+      alert("Could not import character .zip: " + err.message);
     }
   }
 
@@ -1245,6 +1759,7 @@
     root.innerHTML = `
       <div class="qt-toolbar">
         <button class="qt-mini-btn" id="cc-btn-new" type="button">New Blank Character</button>
+        <button class="qt-mini-btn primary" id="cc-btn-import-zip" type="button">Import Character (.zip)</button>
         <span class="qt-sep-v"></span>
         <button class="qt-mini-btn primary" id="cc-btn-align" type="button" disabled>Build &amp; Align Words</button>
         <button class="qt-mini-btn primary" id="cc-btn-test" type="button" disabled>&#9654; Test Voice</button>
@@ -1325,12 +1840,12 @@
             <!-- Step 3: Word List Spoken in the Clip(s) -->
             <div class="qt-box">
               <div class="qt-box-title" style="display:flex;justify-content:space-between;align-items:center">
-                <span>3. Words Your Character Says in the Clip(s)</span>
+                <span>3. Dialogue Your Character Says (No Timestamps Needed!)</span>
                 <button class="qt-mini-btn" id="cc-btn-ai-transcribe" type="button" disabled>Auto-Transcribe (AI)</button>
               </div>
-              <textarea id="cc-words-input" class="qt-textarea" rows="4" placeholder="Type all the words your character says in order (or optional [00:01.20] timestamps per line)...&#10;Example: Nice of the princess to invite us over for a picnic eh Luigi"></textarea>
-              <div style="font-size:10px;color:#555;margin-top:3px">
-                Every word is automatically split into exact ARPAbet phonemes (125,965-word offline dictionary) and synced to your clip's talking regions &amp; video frames!
+              <textarea id="cc-words-input" class="qt-textarea" rows="4" placeholder="Just type the dialogue your character says — NO timestamps needed!&#10;If other characters talk in the clip, just type YOUR character's lines and AI Word-Sync will automatically skip the other voices!"></textarea>
+              <div class="qt-row" style="margin-top:4px">
+                <label style="font-size:11px;cursor:pointer"><input type="checkbox" id="cc-use-ai-sync" checked> <b>AI Word-Sync (Recommended)</b> — locks every word accurately &amp; skips other voices automatically!</label>
               </div>
             </div>
 
@@ -1382,9 +1897,10 @@
             <span id="cc-region-info" style="font-weight:400;color:#444"></span>
           </div>
           <div class="qt-scroll">
-            <!-- Interactive Talking-Region Waveform -->
+            <!-- Interactive Talking-Region Waveform + Multi-Voice Speaker Filter -->
             <div class="qt-box">
-              <div class="qt-box-title">Clip Waveform &amp; Talking Regions (Click Green Region to Exclude Other Voices / SFX)</div>
+              <div class="qt-box-title">Clip Waveform &amp; Voice Filter (Click a Voice Chip to Keep ONLY Your Character, or Click Waveform Regions)</div>
+              <div id="cc-speaker-bar" class="qt-row" style="display:none;margin-bottom:5px"></div>
               <canvas id="cc-wave-canvas" width="660" height="78" style="width:100%;height:78px;border:1px solid #b5b5b5;cursor:pointer;display:block"></canvas>
             </div>
 
@@ -1437,6 +1953,7 @@
       <input type="file" id="cc-file-vis-vid" multiple accept="video/*,.mp4,.webm,.mov" style="display:none">
       <input type="file" id="cc-file-vis-img" multiple accept="image/*,.png,.jpg,.jpeg,.webp,.gif" style="display:none">
       <input type="file" id="cc-file-swap-voc" accept="audio/*,.mp3,.wav,.ogg,.m4a" style="display:none">
+      <input type="file" id="cc-file-import-zip" accept=".zip,application/zip" style="display:none">
     `;
 
     bindUIEvents();
@@ -1461,18 +1978,21 @@
     const fVisVid = document.getElementById("cc-file-vis-vid");
     const fVisImg = document.getElementById("cc-file-vis-img");
     const fSwapVoc = document.getElementById("cc-file-swap-voc");
+    const fImportZip = document.getElementById("cc-file-import-zip");
 
     document.getElementById("cc-btn-add-vid").addEventListener("click", () => fVid.click());
     document.getElementById("cc-btn-add-aud").addEventListener("click", () => fAud.click());
     document.getElementById("cc-btn-add-vis-vid").addEventListener("click", () => fVisVid.click());
     document.getElementById("cc-btn-add-vis-img").addEventListener("click", () => fVisImg.click());
     document.getElementById("cc-btn-swap-vocals").addEventListener("click", () => fSwapVoc.click());
+    document.getElementById("cc-btn-import-zip").addEventListener("click", () => fImportZip.click());
 
     fVid.addEventListener("change", (e) => { handleAddVideoClips(Array.from(e.target.files || []), false); e.target.value = ""; });
     fAud.addEventListener("change", (e) => { handleAddAudioClips(Array.from(e.target.files || [])); e.target.value = ""; });
     fVisVid.addEventListener("change", (e) => { handleAddVideoClips(Array.from(e.target.files || []), true); e.target.value = ""; });
     fVisImg.addEventListener("change", (e) => { handleAddImages(Array.from(e.target.files || [])); e.target.value = ""; });
     fSwapVoc.addEventListener("change", (e) => { if (e.target.files[0]) handleReplaceWithExternalVocals(e.target.files[0]); e.target.value = ""; });
+    fImportZip.addEventListener("change", (e) => { if (e.target.files[0]) importCharacterFromZipFile(e.target.files[0]); e.target.value = ""; });
 
     document.getElementById("cc-btn-clear-clips").addEventListener("click", resetDraft);
     document.getElementById("cc-btn-new").addEventListener("click", resetDraft);
@@ -1493,6 +2013,7 @@
       for (let i = 0; i < origPcmL.length; i++) workPcm[i] = 0.5 * (origPcmL[i] + (origPcmR ? origPcmR[i] : origPcmL[i]));
       workDuration = workPcm.length / workSr;
       usingSeparatedVocals = false;
+      cachedWhisper = null;
       detectSpeechRegionsFromAudio();
       updateCreatorStatus();
     });
